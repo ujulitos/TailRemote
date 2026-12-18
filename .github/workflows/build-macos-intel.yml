@@ -1,0 +1,134 @@
+name: Build macOS Intel (x86_64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-macos-intel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos-intel:
+    name: Build TailRemote (macOS 13.0+ Intel x86_64)
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select newest stable Xcode
+        id: xcode
+        run: |
+          BEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -viE 'beta|rc' | sort -V | tail -n 1 || true)
+          if [[ -n "$BEST" && -d "$BEST/Contents/Developer" ]]; then
+            sudo xcode-select -s "$BEST/Contents/Developer"
+          fi
+          xcodebuild -version
+          swiftc --version
+          uname -m
+          VER=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9._-' '_')
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure cmake is available
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          cmake --version
+
+      - name: Cache Mbed TLS (macOS x86_64)
+        uses: actions/cache@v4
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-macos-x86_64-${{ steps.xcode.outputs.version }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/apple_alt/**') }}
+
+      - name: Build minimal Mbed TLS (x86_64, macOS 13.0+)
+        env:
+          ARCH: x86_64
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: bash ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: Build TailRemote.app (x86_64, macOS 13.0+)
+        env:
+          ARCH: x86_64
+          TAILREMOTE_SKIP_WEBRTC: '1'
+          SIGN_IDENTITY: '-'
+          TAILREMOTE_UI_TEST: '0'
+        run: bash ./macos/build.sh --release
+
+      - name: Verify x86_64 binary, macOS 13.0 target, and headless launch
+        run: |
+          set -euo pipefail
+          APP="macos/.build/TailRemote.app"
+          BIN="$APP/Contents/MacOS/TailRemote"
+
+          file "$BIN"
+          lipo -info "$BIN" | grep -q 'x86_64'
+
+          otool -l "$BIN" | grep -A 4 'LC_BUILD_VERSION'
+          otool -l "$BIN" | grep -A 4 'LC_BUILD_VERSION' | grep -q 'minos 13.0'
+
+          OBJC_META=$(otool -ov "$BIN")
+          for sym in HubWindow MainWindowController; do
+            if ! grep -q "$sym" <<<"$OBJC_META"; then
+              echo "::error::Missing ObjC metadata for ${sym} in ${BIN}."
+              exit 1
+            fi
+          done
+
+          LOG="${RUNNER_TEMP:-/tmp}/tailremote-smoke.log"
+          "$BIN" --headless >"$LOG" 2>&1 &
+          PID=$!
+          trap 'kill -TERM "$PID" 2>/dev/null || true' EXIT
+          sleep 3
+          if ! kill -0 "$PID" 2>/dev/null; then
+            STATUS=0
+            wait "$PID" || STATUS=$?
+            cat "$LOG" || true
+            echo "::error::TailRemote exited prematurely during launch smoke test (status ${STATUS})."
+            exit 1
+          fi
+          kill -TERM "$PID"
+          wait "$PID" 2>/dev/null || true
+          trap - EXIT
+          echo "macOS Intel (x86_64, minos 13.0) verification passed."
+
+      - name: Package TailRemote-x86_64 (.dmg and .zip)
+        run: |
+          set -euo pipefail
+          APP="macos/.build/TailRemote.app"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
+          DIST="macos/dist"
+          STAGING="$DIST/.dmg-staging"
+          DMG="$DIST/TailRemote-${VERSION}-x86_64.dmg"
+          ZIP="$DIST/TailRemote-${VERSION}-x86_64.zip"
+
+          rm -rf "$DIST"
+          mkdir -p "$STAGING"
+          cp -R "$APP" "$STAGING/TailRemote.app"
+          ln -s /Applications "$STAGING/Applications"
+
+          hdiutil create -volname "TailRemote" -srcfolder "$STAGING" -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$DMG" >/dev/null
+          rm -rf "$STAGING"
+          ditto -c -k --norsrc --noextattr --keepParent "$APP" "$ZIP"
+
+          ls -lh "$DMG" "$ZIP"
+
+      - name: Upload macOS Intel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TailRemote-macos-x86_64
+          if-no-files-found: error
+          path: |
+            macos/dist/TailRemote-*-x86_64.dmg
+            macos/dist/TailRemote-*-x86_64.zip
+

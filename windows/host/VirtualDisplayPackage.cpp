@@ -1,6 +1,7 @@
 #include "VirtualDisplay.h"
 #include "HttpClient.h"
 #include "I18n.h"
+#include "Tailnet.h"
 #include "updater/Updater.h"
 #include "WinFs.h"
 #include <windows.h>
@@ -229,12 +230,10 @@ InstallResult downloadAndInstallDriver(HWND parentHwnd,
     }
 
     if (onStage) onStage("installing");
-    wchar_t selfPath[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-    auto hostExe = fs::join(fs::parentPath(selfPath), L"TailRemote.exe");
-    if (!fs::exists(hostExe)) {
+    auto hostExe = executablePath();
+    if (hostExe.empty() || !fs::exists(hostExe)) {
         fs::removeAll(prep.stageDir);
-        res.error = "TailRemote.exe not found next to panel.";
+        res.error = "TailRemote executable not found.";
         return res;
     }
 

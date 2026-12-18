@@ -501,9 +501,7 @@ void activate(int id) {
         render();
         HWND owner = window;
         std::thread([owner, enable] {
-            wchar_t selfPath[MAX_PATH]{};
-            GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-            auto hostExe = tv::fs::join(tv::fs::parentPath(selfPath), L"TailRemote.exe");
+            auto hostExe = tv::executablePath();
             SHELLEXECUTEINFOW sei{sizeof sei};
             sei.fMask = SEE_MASK_NOCLOSEPROCESS;
             sei.hwnd = owner;

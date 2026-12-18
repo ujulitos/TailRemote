@@ -229,7 +229,8 @@ HANDLE acquireTrayMutexWithHandoff(bool serviceMode, bool managedService, bool o
 }
 
 void panel(const wchar_t* params) {
-    auto app = tv::fs::join(tv::executableDirectory(), L"TailRemote.exe");
+    auto app = tv::executablePath();
+    if (app.empty()) app = tv::fs::join(tv::executableDirectory(), L"TailRemote.exe");
     std::wstring fullParams = L"--panel";
     if (params && *params) {
         fullParams += L" ";
@@ -255,7 +256,7 @@ LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    if (msg == tray && l == WM_LBUTTONUP) { panel(); return 0; }
+    if (msg == tray && (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK)) { panel(); return 0; }
     if (msg == tray && l == WM_RBUTTONUP) {
         auto lang = tv::resolvedLanguage();
         TrayUpdateState cachedUpdate;

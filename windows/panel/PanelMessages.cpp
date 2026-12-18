@@ -354,10 +354,8 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
         bool enabling = a != 0;
         DWORD err = DWORD(b);
         if (err == 0) {
-            wchar_t selfPath[MAX_PATH]{};
-            GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-            auto hostExe = tv::fs::join(tv::fs::parentPath(selfPath), L"TailRemote.exe");
-            if (tv::fs::exists(hostExe))
+            auto hostExe = tv::executablePath();
+            if (!hostExe.empty() && tv::fs::exists(hostExe))
                 ShellExecuteW(nullptr, L"open", hostExe.c_str(), L"--tray", nullptr, SW_SHOWNORMAL);
         }
         model.remoteUnlock = serviceInstalled();

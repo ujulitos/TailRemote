@@ -62,9 +62,9 @@ bool removeValue(const wchar_t* path, const wchar_t* field) {
     return st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND;
 }
 std::wstring loginCommand() {
-    auto dir = executableDirectory();
-    if (dir.empty()) return {};
-    return L"\"" + fs::join(dir, L"TailRemote.exe") + L"\" --tray";
+    auto exe = executablePath();
+    if (exe.empty()) return {};
+    return L"\"" + exe + L"\" --tray";
 }
 void markLoginItemConfigured() {
     auto hive = openActiveUserHive(KEY_SET_VALUE | KEY_CREATE_SUB_KEY);

@@ -13,11 +13,17 @@ struct Handle {
 };
 } // namespace
 
-std::wstring executableDirectory() {
+std::wstring executablePath() {
     std::wstring path(32768, L'\0');
     auto n = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
     if (!n || n == path.size()) return {};
     path.resize(n);
+    return path;
+}
+
+std::wstring executableDirectory() {
+    auto path = executablePath();
+    if (path.empty()) return {};
     return fs::parentPath(path);
 }
 

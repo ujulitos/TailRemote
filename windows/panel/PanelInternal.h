@@ -1,6 +1,7 @@
 #pragma once
 #include "Model.h"
 #include "I18n.h"
+#include "Tailnet.h"
 #include "updater/Updater.h"
 #include "VirtualDisplay.h"
 #include <windowsx.h>

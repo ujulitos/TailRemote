@@ -140,6 +140,7 @@ add_library(host STATIC
   host/cli/CliService.cpp
   host/transfer/Transfer.cpp
   host/transfer/TransferClipboard.cpp
+  host/transfer/FileBrowser.cpp
   host/DirectNetwork.cpp
   host/Firewall.cpp
   host/WakeOnLAN.cpp

@@ -231,6 +231,33 @@ final class HostController {
             return [:] as [String: String]
         case ("GET", "/api/clipboard"):
             return ["text": transfer.clipboardText()]
+        case ("GET", "/api/fs/roots"):
+            return PlatformFileBrowser.roots()
+        case ("GET", "/api/fs/list"):
+            return try PlatformFileBrowser.list(rawPath: req.query["path"])
+        case ("POST", "/api/fs/mkdir"):
+            let body = try JSONObject.decode(req.body)
+            guard let parent = try JSONObject.optString(body, "path"),
+                  let name = try JSONObject.optString(body, "name") else {
+                throw PlatformError("Missing path or name.", status: 400)
+            }
+            return try PlatformFileBrowser.mkdir(parentPath: parent, name: name)
+        case ("POST", "/api/fs/rename"):
+            let body = try JSONObject.decode(req.body)
+            guard let path = try JSONObject.optString(body, "path"),
+                  let newName = try JSONObject.optString(body, "newName") else {
+                throw PlatformError("Missing path or newName.", status: 400)
+            }
+            return try PlatformFileBrowser.rename(rawPath: path, newName: newName)
+        case ("POST", "/api/fs/delete"):
+            let body = try JSONObject.decode(req.body)
+            var paths: [String] = []
+            if let list = body["paths"] as? [String] {
+                paths = list
+            } else if let single = body["path"] as? String {
+                paths = [single]
+            }
+            return try PlatformFileBrowser.delete(rawPaths: paths)
         case ("DELETE", let p) where p.hasPrefix("/api/displays/"):
             let id = String(p.dropFirst("/api/displays/".count))
             guard displays.list().contains(where: { $0["isVirtual"] as? Bool == true && $0["id"] as? String == id }) else {

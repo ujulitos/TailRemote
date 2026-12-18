@@ -610,6 +610,100 @@ actor HostHTTPServer {
         )
     }
 
+    private nonisolated func handleFSUpload(_ request: HTTPRequest) async -> HostResponse {
+        guard let rawDir = request.headers["x-path"], !rawDir.isEmpty else {
+            return .error("Missing X-Path header.", status: 400)
+        }
+        let dirPath = rawDir.removingPercentEncoding ?? rawDir
+        let filename = request.headers["x-filename"] ?? "file"
+        let relativePath = request.headers["x-relative-path"]
+        let overwrite = request.headers["x-overwrite"] == "1"
+        do {
+            let (targetURL, fileHandle) = try await HTTPFileIO.run {
+                try PlatformFileBrowser.createUpload(
+                    directory: dirPath,
+                    filename: filename,
+                    relativePath: relativePath,
+                    overwrite: overwrite
+                )
+            }
+            var bytesWritten: Int64 = 0
+            let writeThreshold = 65536
+            var pending = Data()
+            do {
+                while let chunk = try await request.nextBodyChunk() {
+                    try await pacer.pace(bytes: chunk.count)
+                    let batch: Data
+                    if pending.isEmpty && chunk.count >= writeThreshold {
+                        batch = chunk
+                    } else {
+                        pending.append(chunk)
+                        guard pending.count >= writeThreshold else { continue }
+                        batch = pending
+                        pending = Data()
+                    }
+                    try await HTTPFileIO.run { try fileHandle.write(contentsOf: batch) }
+                    bytesWritten += Int64(batch.count)
+                }
+                let tail = pending
+                try await HTTPFileIO.run {
+                    if !tail.isEmpty { try fileHandle.write(contentsOf: tail) }
+                    try fileHandle.close()
+                }
+                bytesWritten += Int64(tail.count)
+            } catch {
+                try? await HTTPFileIO.run {
+                    try? fileHandle.close()
+                    try FileManager.default.removeItem(at: targetURL)
+                }
+                throw error
+            }
+            return try .json([
+                "name": targetURL.lastPathComponent,
+                "path": targetURL.standardizedFileURL.path,
+                "size": bytesWritten
+            ])
+        } catch let error as TailHTTPConnection.FramingError {
+            return .error("Invalid HTTP request body.", status: error.status)
+        } catch let error as PlatformError {
+            return .error(error.localizedDescription, status: error.status)
+        } catch {
+            return .error(error.localizedDescription, status: 500)
+        }
+    }
+
+    private nonisolated func handleFSDownload(_ request: HTTPRequest) async -> HostResponse {
+        guard let rawPath = request.query["path"], !rawPath.isEmpty else {
+            return .error("Missing path parameter.", status: 400)
+        }
+        do {
+            let entry = try await HTTPFileIO.run {
+                try PlatformFileBrowser.resolveDownload(rawPath: rawPath)
+            }
+            let body = try await HTTPFileIO.run { try HTTPFileBody(url: entry.url) }
+            let encoded = entry.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "download"
+            var asciiFallback = ""
+            asciiFallback.reserveCapacity(entry.name.count)
+            for ch in entry.name {
+                asciiFallback.append(ch.isASCII && ch != "\"" ? ch : "_")
+            }
+            return HostResponse(
+                status: 200,
+                headers: [
+                    "content-type": "application/octet-stream",
+                    "cache-control": "no-store",
+                    "x-frame-options": "DENY",
+                    "content-disposition": "attachment; filename=\"\(asciiFallback)\"; filename*=UTF-8''\(encoded)"
+                ],
+                file: body
+            )
+        } catch let error as PlatformError {
+            return .error(error.localizedDescription, status: error.status)
+        } catch {
+            return .error("File is no longer available.", status: 404)
+        }
+    }
+
     private static func staticResource(for path: String) -> (file: String, mime: String)? {
         if path == "/" || path.hasPrefix("/display/") {
             return ("index.html", "text/html; charset=utf-8")
@@ -659,6 +753,15 @@ actor HostHTTPServer {
         }
         if request.path == "/api/files/download" && request.method == "GET" {
             return await handleFileDownload(request)
+        }
+        if request.path == "/api/fs/upload" && request.method == "POST" {
+            guard originMatches(request.headers["origin"], expected: origin) else {
+                return .error("Open this action from TailRemote.", status: 403)
+            }
+            return await handleFSUpload(request)
+        }
+        if request.path == "/api/fs/download" && request.method == "GET" {
+            return await handleFSDownload(request)
         }
         if request.path.hasPrefix("/api/") {
             if request.method != "GET" && !originMatches(request.headers["origin"], expected: origin) {

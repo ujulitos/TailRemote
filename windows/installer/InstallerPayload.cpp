@@ -13,6 +13,7 @@
 namespace installer {
 namespace fs = tv::fs;
 constexpr int kPayloadResId = 201;
+constexpr int kWebPayloadResId = 202;
 
 static bool parseTarNumStrict(const uint8_t *field, size_t len, uint64_t &out) {
     if (len > 0 && (field[0] & 0x80) != 0) {
@@ -319,6 +320,56 @@ bool extractProtectedPayloadFromSetupExe(const std::wstring &setupExePath,
         return false;
     }
     stageDirOut = std::move(stageDir);
+    return true;
+}
+
+bool extractEmbeddedWebAssets(std::wstring &stageDirOut, std::wstring &webDirOut) {
+    HMODULE mod = GetModuleHandleW(nullptr);
+    HRSRC res = mod ? FindResourceW(mod, MAKEINTRESOURCEW(kWebPayloadResId), RT_RCDATA) : nullptr;
+    HGLOBAL loaded = res ? LoadResource(mod, res) : nullptr;
+    DWORD resSize = res ? SizeofResource(mod, res) : 0;
+    const void *resData = loaded ? LockResource(loaded) : nullptr;
+    if (!resData || resSize == 0) return false;
+
+    TrLzmaHeader hdr{};
+    if (!TrLzmaParseHeader(static_cast<const uint8_t *>(resData), resSize, &hdr)) return false;
+    std::vector<uint8_t> tarData(static_cast<size_t>(hdr.uncompressedSize));
+    std::vector<uint16_t> probs((hdr.probsBytes + 1u) / sizeof(uint16_t));
+    if (!TrLzmaBcjDecode(static_cast<const uint8_t *>(resData), resSize,
+                         tarData.data(), tarData.size(),
+                         probs.data(), probs.size() * sizeof(uint16_t))) {
+        return false;
+    }
+
+    std::wstring tmp = fs::tempDirectory();
+    LARGE_INTEGER qpc{};
+    QueryPerformanceCounter(&qpc);
+    uint64_t nonce = (static_cast<uint64_t>(GetCurrentProcessId()) << 32) ^
+                     static_cast<uint64_t>(qpc.QuadPart) ^ static_cast<uint64_t>(GetTickCount64());
+    std::wstring stageDir;
+    bool created = false;
+    for (uint64_t attempt = 0; attempt < 32; ++attempt) {
+        stageDir = fs::join(tmp, L"TailRemote-web-" + std::to_wstring(nonce + attempt * 0x9E3779B97F4A7C15ULL));
+        if (CreateDirectoryW(stageDir.c_str(), nullptr)) {
+            created = true;
+            break;
+        }
+        if (GetLastError() != ERROR_ALREADY_EXISTS) break;
+    }
+    if (!created) return false;
+
+    std::wstring err;
+    if (!extractTarStrict(tarData.data(), tarData.size(), stageDir, err, nullptr)) {
+        fs::removeAll(stageDir);
+        return false;
+    }
+    std::wstring webDir = fs::join(stageDir, L"Web");
+    if (!fs::exists(fs::join(webDir, L"index.html"))) {
+        fs::removeAll(stageDir);
+        return false;
+    }
+    stageDirOut = std::move(stageDir);
+    webDirOut = std::move(webDir);
     return true;
 }
 

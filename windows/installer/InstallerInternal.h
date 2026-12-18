@@ -30,6 +30,7 @@ std::wstring defaultInstallDir();
 bool hardenInstallDirAcl(const std::wstring &targetDir, std::wstring &errOut, DWORD *winErrOut = nullptr);
 bool extractProtectedPayloadFromSetupExe(const std::wstring &setupExePath, std::wstring &stageDirOut,
                                          std::wstring &errOut, DWORD *winErrOut = nullptr);
+bool extractEmbeddedWebAssets(std::wstring &stageDirOut, std::wstring &webDirOut);
 bool performInstall(const std::wstring &targetDirStr, bool installService, bool desktopShortcut,
                     std::wstring &errOut, uint32_t *codeOut = nullptr);
 bool performUninstall(std::wstring &errOut, uint32_t *codeOut = nullptr);

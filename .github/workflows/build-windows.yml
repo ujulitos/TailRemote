@@ -113,6 +113,8 @@ jobs:
 
       - name: Package unsigned Windows x64 release artifacts
         shell: pwsh
+        env:
+          TAILREMOTE_ALLOW_OVER_500KB: '1'
         run: |
           ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
 
@@ -133,6 +135,7 @@ jobs:
         with:
           name: windows-x64-unsigned-packages
           path: |
+            dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-portable.exe
             dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64.zip
             dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error

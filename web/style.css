@@ -2028,6 +2028,612 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 #touchCursor.pressed svg {
   scale: 0.86;
 }
+#fileManagerDialog {
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  width: min(1160px, 95vw);
+  height: min(760px, 88vh);
+  max-width: none;
+  max-height: none;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+#fileManagerDialog::backdrop {
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(4px);
+}
+#fileManagerDialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.fmShell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 13.5px;
+}
+.fmHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+}
+.fmTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fmTitleGroup .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+.fmHostBadge {
+  font-size: 12px;
+  color: var(--faint);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fmHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fmOverwriteToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--faint);
+  cursor: pointer;
+}
+.fmIconBtn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  font-size: 15px;
+  line-height: 1;
+}
+.fmBtnSm {
+  padding: 5px 9px;
+  font-size: 12.5px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.fmDangerBtn {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+.fmDangerBtn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.75);
+}
+.fmModalBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(4px);
+}
+.fmModalCard {
+  width: min(400px, 92%);
+  background: #18181b;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.fmModalTitle {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.fmModalMessage {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--faint);
+  line-height: 1.45;
+  word-break: break-word;
+}
+.fmModalInput {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13.5px;
+}
+.fmModalInput:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.fmModalActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.fmToastStack {
+  position: absolute;
+  right: 16px;
+  bottom: 56px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(380px, 85%);
+  pointer-events: none;
+}
+.fmToast {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #1c1c20;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  color: var(--ink);
+  font-size: 13px;
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.fmToast.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+.fmToast.success {
+  border-left: 3px solid #22c55e;
+}
+.fmToast.error {
+  border-left: 3px solid #ef4444;
+}
+.fmToastIcon {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+  background: rgba(34, 197, 94, 0.18);
+  color: #86efac;
+}
+.fmToast.error .fmToastIcon {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+.fmToastText {
+  line-height: 1.35;
+  word-break: break-word;
+}
+.fmToastClose {
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  padding: 2px 5px;
+  margin-left: 4px;
+  font-size: 15px;
+  line-height: 1;
+  border-radius: 5px;
+}
+.fmToastClose:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+.fmBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1fr);
+  background: var(--bg);
+}
+.fmPane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+.fmPaneHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.fmPaneTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.fmPaneSub {
+  font-size: 12px;
+  color: var(--faint);
+}
+.fmPaneBtns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fmRootsBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.fmRootChip {
+  padding: 3px 9px;
+  font-size: 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--faint);
+  white-space: nowrap;
+}
+.fmRootChip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.fmNavBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.fmAddressBar {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  transition: border-color 0.15s ease;
+}
+.fmAddressBar.editable {
+  cursor: text;
+}
+.fmAddressBar.editable:hover {
+  border-color: var(--line-strong);
+}
+.fmAddressBar:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.fmCrumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-right: 18px;
+}
+.fmCrumbBtn {
+  border: none;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.fmCrumbBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.fmCrumbSep {
+  color: var(--faint);
+  font-size: 12px;
+  pointer-events: none;
+}
+.fmPathForm {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fmPathInput {
+  width: 100%;
+  padding: 2px 4px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.fmSearchRow {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.fmSearchInput {
+  width: 100%;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12.5px;
+}
+.fmCenterActions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 4px;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+}
+.fmTransferBtn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  border-radius: 8px;
+}
+.fmListWrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+.fmListWrap.dragover {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+  background: var(--accent-soft);
+}
+.fmDropOverlay {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 8px 12px;
+  text-align: center;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: #dbeafe;
+  background: rgba(37, 99, 235, 0.92);
+  border-bottom: 1px solid rgba(147, 197, 253, 0.45);
+  pointer-events: none;
+}
+.fmTable tbody tr.dropTargetRow {
+  background: rgba(59, 130, 246, 0.32) !important;
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+}
+.fmTable tbody tr[draggable='true'] {
+  cursor: grab;
+}
+.fmTable tbody tr[draggable='true']:active {
+  cursor: grabbing;
+}
+.fmEmptyBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 28px 18px;
+  min-height: 180px;
+  color: var(--faint);
+}
+.fmEmptyText {
+  margin: 0;
+  max-width: 320px;
+  font-size: 13px;
+}
+.fmEmptyActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.fmTable {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.fmTable th,
+.fmTable td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fmTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--faint);
+  border-bottom-color: var(--line);
+}
+.fmTable thead th.fmSortable {
+  cursor: pointer;
+  user-select: none;
+}
+.fmTable thead th.fmSortable:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.04);
+}
+.fmTable thead th.fmSortable.sortActive {
+  color: var(--accent-ink);
+}
+.fmTable tbody tr {
+  cursor: pointer;
+}
+.fmTable tbody tr:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.fmTable tbody tr.selected {
+  background: var(--accent-soft);
+}
+.fmColCheck {
+  width: 30px;
+  text-align: center !important;
+}
+.fmColSize {
+  width: 78px;
+  text-align: right !important;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.fmColDate {
+  width: 126px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.fmColActions {
+  width: 36px;
+  text-align: center !important;
+}
+.fmNameCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.fmEntryName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fmInlineRenameInput {
+  flex: 1 1 auto;
+  min-width: 80px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--accent);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.3;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.fmIconFolder {
+  color: #fbbf24;
+  flex-shrink: 0;
+}
+.fmIconFile {
+  color: var(--faint);
+  flex-shrink: 0;
+}
+.fmRowBtn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1;
+}
+.fmProgressBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+}
+.fmProgressInfo {
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  max-width: 320px;
+  overflow: hidden;
+}
+.fmProgressInfo span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fmProgressMeta {
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.fmProgressTrack {
+  flex: 1 1 auto;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.fmProgressFill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 0.1s linear;
+}
+@media (max-width: 860px) {
+  .fmBody {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto 1fr;
+  }
+  .fmCenterActions {
+    flex-direction: row;
+    border-left: none;
+    border-right: none;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+  .fmColDate {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

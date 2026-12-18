@@ -281,6 +281,32 @@ with open(dst_path, "wb") as f:
         Invoke-CodeSign $setupStage
         Move-Item -LiteralPath $setupStage -Destination $setupPath -Force
         Write-Output $setupPath
+
+        # Build single-file portable .exe (TailRemote.exe + embedded minified Web/ as RCDATA 202)
+        $portablePath=Join-Path (Resolve-Path $OutputDir).Path "TailRemote-$Version-windows-$Architecture-portable.exe"
+        $portableStage=Join-Path $stage 'portable.exe'
+        Copy-Item -LiteralPath (Join-Path $bundle 'TailRemote.exe') -Destination $portableStage -Force
+        $webLzmaPath=Join-Path $stage 'web-payload.trl1'
+        & $pythonExe @pythonArgs -c $lzmaScript (Join-Path $bundle 'Web') $webLzmaPath
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $webLzmaPath)) {
+            throw "Failed to build embedded Web payload for single-file portable .exe"
+        }
+        $webPayloadBytes=[System.IO.File]::ReadAllBytes($webLzmaPath)
+        $hUpdPort=[TailRemoteResEmbed]::BeginUpdateResourceW($portableStage, $false)
+        if ($hUpdPort -eq [IntPtr]::Zero) {
+            throw "BeginUpdateResourceW failed for $portableStage (err=$([System.Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+        }
+        $okPort=[TailRemoteResEmbed]::UpdateResourceW($hUpdPort, [IntPtr]10, [IntPtr]202, 0, $webPayloadBytes, [uint32]$webPayloadBytes.Length)
+        if (-not $okPort) {
+            [void][TailRemoteResEmbed]::EndUpdateResourceW($hUpdPort, $true)
+            throw "UpdateResourceW failed for $portableStage (err=$([System.Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+        }
+        if (-not [TailRemoteResEmbed]::EndUpdateResourceW($hUpdPort, $false)) {
+            throw "EndUpdateResourceW failed for $portableStage (err=$([System.Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+        }
+        Invoke-CodeSign $portableStage
+        Move-Item -LiteralPath $portableStage -Destination $portablePath -Force
+        Write-Output $portablePath
     }
 
     $binBytes = (Get-Item -LiteralPath (Join-Path $bundle 'TailRemote.exe')).Length

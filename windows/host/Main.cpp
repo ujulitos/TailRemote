@@ -23,6 +23,7 @@ int runPanel(HINSTANCE instance, std::wstring_view cmdLine, int show);
 }
 namespace installer {
 int runInstaller(HINSTANCE instance, int show);
+bool extractEmbeddedWebAssets(std::wstring &stageDirOut, std::wstring &webDirOut);
 }
 
 namespace {
@@ -337,11 +338,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
         });
         int result = 0;
         RoInitialize(RO_INIT_MULTITHREADED);
+        std::wstring portableStageDir, portableWebDir;
+        tv::HostTestOptions webOpts;
+        const tv::HostTestOptions* serveOpts = nullptr;
+        if (!tv::fs::exists(tv::fs::join(tv::fs::join(tv::executableDirectory(), L"Web"), L"index.html")) &&
+            installer::extractEmbeddedWebAssets(portableStageDir, portableWebDir)) {
+            webOpts.webDirOverride = portableWebDir;
+            serveOpts = &webOpts;
+        }
         std::string err;
-        if (!tv::serve(false, quitting, nullptr, nullptr, nullptr, &err)) {
+        if (!tv::serve(false, quitting, nullptr, nullptr, serveOpts, &err)) {
             OutputDebugStringA(err.c_str());
             result = 1;
         }
+        if (!portableStageDir.empty()) tv::fs::removeAll(portableStageDir);
         RoUninitialize();
         quitting = true;
         if (watcher.joinable()) watcher.detach();
@@ -391,13 +401,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     if (!serviceMode) {
         host = std::thread([&]{
             RoInitialize(RO_INIT_MULTITHREADED);
+            std::wstring portableStageDir, portableWebDir;
+            tv::HostTestOptions webOpts;
+            const tv::HostTestOptions* serveOpts = nullptr;
+            if (!tv::fs::exists(tv::fs::join(tv::fs::join(tv::executableDirectory(), L"Web"), L"index.html")) &&
+                installer::extractEmbeddedWebAssets(portableStageDir, portableWebDir)) {
+                webOpts.webDirOverride = portableWebDir;
+                serveOpts = &webOpts;
+            }
             std::string err;
-            if (!tv::serve(false, quitting, nullptr, nullptr, nullptr, &err)) {
+            if (!tv::serve(false, quitting, nullptr, nullptr, serveOpts, &err)) {
                 std::wstring text = tv::i18n::toWide(err);
                 OutputDebugStringW(text.c_str());
                 MessageBoxW(nullptr, text.c_str(), L"TailRemote", MB_ICONERROR);
                 result = 1;
             }
+            if (!portableStageDir.empty()) tv::fs::removeAll(portableStageDir);
             PostMessageW(window,WM_CLOSE,0,0);
             RoUninitialize();
         });

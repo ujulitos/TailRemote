@@ -7,6 +7,7 @@ import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
+import { installFileManager } from './file-manager.js';
 import {
   $,
   clearCompletedUpdateVersion,
@@ -92,7 +93,8 @@ function startViewer() {
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
-  let host, display, prefs, input, panels, transfer, displaySwitcher;
+  const fileManagerDialog = $('fileManagerDialog');
+  let host, display, prefs, input, panels, transfer, displaySwitcher, fileManager;
   let hideTimer;
   let viewerHz = 60;
   let selectionGeneration = 0;
@@ -174,7 +176,7 @@ function startViewer() {
   }
 
   function restoreStageFocus(expectedEl) {
-    if (panel.open || !$('connection').hidden) return;
+    if (panel.open || fileManagerDialog?.open || !$('connection').hidden) return;
     const active = document.activeElement;
     if (
       !active ||
@@ -245,6 +247,16 @@ function startViewer() {
     !document.fullscreenElement &&
     (window.matchMedia('(display-mode: fullscreen)').matches ||
       (window.innerWidth >= screen.width - 2 && window.innerHeight >= screen.availHeight - 2));
+  const syncCadButton = () => {
+    const cadBtn = $('cadButton');
+    if (!cadBtn) return;
+    const showCad = host?.platform === 'windows' || host?.platform === 'linux';
+    cadBtn.hidden = !showCad;
+    setLabel('cadButton', t('panel.sendCad'));
+    cadBtn.title = t('panel.sendCad');
+    const prev = $('full').previousElementSibling;
+    if (prev?.classList.contains('divider')) prev.hidden = $('full').hidden && !showCad;
+  };
   const syncFullscreenButton = () => {
     const active = Boolean(document.fullscreenElement);
     const hideFull = !document.fullscreenEnabled || isMacStandalone() || (!active && isOsFullscreen());
@@ -252,7 +264,7 @@ function startViewer() {
     $('full').dataset.fullscreen = String(active);
     $('full').hidden = hideFull;
     const prev = $('full').previousElementSibling;
-    if (prev?.classList.contains('divider')) prev.hidden = hideFull;
+    if (prev?.classList.contains('divider')) prev.hidden = hideFull && Boolean($('cadButton')?.hidden);
   };
   document.addEventListener('fullscreenchange', () => {
     const active = Boolean(document.fullscreenElement);
@@ -272,6 +284,10 @@ function startViewer() {
     if (document.fullscreenElement) await document.exitFullscreen();
     else if (!isMacStandalone() && !isOsFullscreen()) await $('viewer').requestFullscreen();
     stage.focus({ preventScroll: true });
+  };
+  $('cadButton').onclick = () => {
+    input?.sendSas?.();
+    restoreStageFocus($('cadButton'));
   };
 
   let hasPlayedFirstFrame = false;
@@ -302,17 +318,17 @@ function startViewer() {
   }
   function collapse() {
     clearTimeout(hideTimer);
-    if (!hasPlayedFirstFrame || toolbarPinned || panel.open || !$('connection').hidden) return;
+    if (!hasPlayedFirstFrame || toolbarPinned || panel.open || fileManagerDialog?.open || !$('connection').hidden) return;
     toolbar.classList.add('collapsed');
     $('revealBar').classList.add('visible');
   }
   function scheduleHide(delay = 2400) {
     clearTimeout(hideTimer);
-    if (!hasPlayedFirstFrame || toolbarPinned || panel.open || !$('connection').hidden) return;
+    if (!hasPlayedFirstFrame || toolbarPinned || panel.open || fileManagerDialog?.open || !$('connection').hidden) return;
     const baseMs = typeof delay === 'number' ? delay : 2400;
     const waitMs = Math.max(baseMs, initialHideUntil - performance.now());
     hideTimer = setTimeout(() => {
-      if (toolbarPinned || toolbar.matches(':focus-within') || panel.open) return;
+      if (toolbarPinned || toolbar.matches(':focus-within') || panel.open || fileManagerDialog?.open) return;
       collapse();
     }, waitMs);
   }
@@ -331,6 +347,7 @@ function startViewer() {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
       host = status;
+      syncCadButton();
       if (completedUpdateVersion && status.update?.current !== completedUpdateVersion) {
         clearCompletedUpdateVersion();
       }
@@ -675,6 +692,23 @@ function startViewer() {
     closePanel: panels.closePanel,
     restoreStageFocus,
   });
+  fileManager = installFileManager({
+    dialog: fileManagerDialog,
+    button: $('filesButton'),
+    getHost,
+    onOpenChange: (isOpen) => {
+      if (isOpen) {
+        panels?.closePanel();
+        clearTimeout(hideTimer);
+      } else {
+        scheduleHide();
+      }
+    },
+    restoreStageFocus,
+  });
+  if (new URLSearchParams(location.search).get('files') === '1') {
+    setTimeout(() => fileManager?.open(), 120);
+  }
 
   window.addEventListener('popstate', load);
   window.addEventListener('pagehide', () => {
@@ -695,7 +729,9 @@ function startViewer() {
     refreshPin();
     const activeFS = Boolean(document.fullscreenElement);
     setLabel('full', activeFS ? t('toolbar.exitFullscreen') : t('toolbar.fullscreen'));
+    syncCadButton();
     if (panel.open) panels.closePanel();
+    fileManager?.refreshHost();
   });
   load();
 }

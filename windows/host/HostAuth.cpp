@@ -203,7 +203,7 @@ bool isLoopbackPeerSystemTailscaled(int clientPort, int serverPort) {
 }
 
 bool checkBodyLimit(const Req& r, Res& res) {
-    if (r.method == "GET" || r.method == "HEAD" || r.path == "/api/files/upload") return true;
+    if (r.method == "GET" || r.method == "HEAD" || r.path == "/api/files/upload" || r.path == "/api/fs/upload") return true;
     if (r.has_header("Transfer-Encoding") && !trim(r.get_header_value("Transfer-Encoding")).empty()) {
         replyError(res, "Chunked transfer encoding is not supported on this endpoint", 411);
         return false;

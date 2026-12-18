@@ -32,11 +32,12 @@ using namespace host_detail;
 
 bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const char* testOutput,
            const HostTestOptions* options, std::string* errOut) {
+    std::wstring webOverride = (options && !options->webDirOverride.empty()) ? options->webDirOverride : std::wstring{};
     if (!test) options = nullptr;
     const bool physicalModes = !test || testOutput;
     int port = options ? options->port : (test ? 17582 : 17581);
     std::string localHost = "127.0.0.1:" + std::to_string(port);
-    auto web = options && !options->webDirOverride.empty() ? options->webDirOverride : fs::join(executableDirectory(), L"Web");
+    auto web = !webOverride.empty() ? webOverride : fs::join(executableDirectory(), L"Web");
     if (!fs::exists(fs::join(web, L"index.html"))) {
         if (errOut) *errOut = "Missing Web assets";
         return false;

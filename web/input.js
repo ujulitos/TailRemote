@@ -611,6 +611,16 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   }
   function sendSas() {
     releaseAll();
+    if (getHost?.()?.platform === 'linux') {
+      const ctrl = modifierBits.ControlLeft;
+      const ctrlAlt = ctrl | modifierBits.AltLeft;
+      emitKey('down', 'ControlLeft', ctrl);
+      emitKey('down', 'AltLeft', ctrlAlt);
+      emitKey('down', 'Delete', ctrlAlt);
+      emitKey('up', 'Delete', ctrlAlt);
+      emitKey('up', 'AltLeft', ctrl);
+      return emitKey('up', 'ControlLeft', 0);
+    }
     return transmit({ type: 'sas' });
   }
   setReliableChannelCloseHandler(() => releaseAll(false));

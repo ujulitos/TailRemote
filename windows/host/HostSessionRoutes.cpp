@@ -1,4 +1,5 @@
 #include "transfer/DropTargetProbe.h"
+#include "transfer/FileBrowser.h"
 #include "HostInternal.h"
 #include "Service.h"
 #include "WinFs.h"
@@ -518,6 +519,162 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         }
         res.set_header("X-Frame-Options", "DENY");
         res.set_header("Content-Disposition", "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded);
+    });
+    srv.Get("/api/fs/roots", [](const Req&, Res& res) {
+        auto r = filebrowser::getRoots();
+        auto doc = MutJsonDoc::object();
+        doc.root().set("platform", "windows")
+                  .set("separator", "\\")
+                  .set("home", r.home);
+        auto arr = doc.root().addArr("roots");
+        for (const auto& item : r.roots) {
+            arr.pushObj().set("name", item.name)
+                         .set("path", item.path)
+                         .set("kind", item.kind);
+        }
+        reply(res, doc);
+    });
+    srv.Get("/api/fs/list", [](const Req& r, Res& res) {
+        filebrowser::ListResult listRes;
+        std::string err;
+        int status = 500;
+        if (!filebrowser::listDirectory(r.get_param_value("path"), listRes, err, status)) {
+            return replyError(res, err, status);
+        }
+        auto doc = MutJsonDoc::object();
+        doc.root().set("path", listRes.path)
+                  .set("parent", listRes.parent);
+        auto arr = doc.root().addArr("entries");
+        for (const auto& e : listRes.entries) {
+            arr.pushObj().set("name", e.name)
+                         .set("path", e.path)
+                         .set("isDir", e.isDir)
+                         .set("size", e.size)
+                         .set("mtime", e.mtime);
+        }
+        reply(res, doc);
+    });
+    srv.Get("/api/fs/download", [](const Req& r, Res& res) {
+        filebrowser::DownloadTarget target;
+        std::string err;
+        int status = 500;
+        if (!filebrowser::resolveDownload(r.get_param_value("path"), target, err, status)) {
+            return replyError(res, err, status);
+        }
+        if (!res.file(target.path, "application/octet-stream")) {
+            return replyError(res, "File is no longer available.", 404);
+        }
+        std::string ascii, encoded;
+        for (unsigned char c : target.name) {
+            ascii.push_back((c >= 32 && c < 127 && c != '"' && c != '\\') ? static_cast<char>(c) : '_');
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                c == '-' || c == '_' || c == '.' || c == '~') {
+                encoded.push_back(static_cast<char>(c));
+            } else {
+                char hex[4];
+                std::snprintf(hex, sizeof(hex), "%%%02X", c);
+                encoded.append(hex);
+            }
+        }
+        res.set_header("X-Frame-Options", "DENY");
+        res.set_header("Content-Disposition", "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded);
+    });
+    srv.Post("/api/fs/upload", [](const Req& r, Res& res, const http::ContentReader& reader) {
+        std::string dirPath = r.get_header_value("X-Path");
+        if (dirPath.empty()) return replyError(res, "Missing X-Path header.", 400);
+        std::string filename = r.get_header_value("X-Filename");
+        if (filename.empty()) filename = "file";
+        std::string relativePath = r.get_header_value("X-Relative-Path");
+        bool overwrite = r.get_header_value("X-Overwrite") == "1";
+
+        filebrowser::UploadTarget upload;
+        std::string err;
+        int status = 500;
+        if (!filebrowser::createUpload(dirPath, filename, relativePath, overwrite, upload, err, status)) {
+            return replyError(res, err, status);
+        }
+        uint64_t bytes = 0;
+        bool writeOk = true;
+        bool ok = reader([&](const char* data, size_t len) {
+            http::globalTransferPacer().pace(len, res.stopFlag);
+            if (res.stopFlag && res.stopFlag->load(std::memory_order_relaxed)) {
+                writeOk = false;
+                return false;
+            }
+            size_t offset = 0;
+            while (offset < len) {
+                DWORD chunk = static_cast<DWORD>(std::min<size_t>(len - offset, 1u << 20));
+                DWORD written = 0;
+                if (!WriteFile(upload.handle, data + offset, chunk, &written, nullptr) || written == 0) {
+                    writeOk = false;
+                    return false;
+                }
+                offset += written;
+                bytes += written;
+            }
+            return true;
+        });
+        if (!ok || !writeOk) {
+            FILE_DISPOSITION_INFO disp{TRUE};
+            SetFileInformationByHandle(upload.handle, FileDispositionInfo, &disp, sizeof(disp));
+            CloseHandle(upload.handle);
+            return replyError(res, "File upload failed", 500);
+        }
+        CloseHandle(upload.handle);
+        auto doc = MutJsonDoc::object();
+        doc.root().set("name", upload.name)
+                  .set("path", upload.utf8Path)
+                  .set("size", bytes);
+        reply(res, doc);
+    });
+    srv.Post("/api/fs/mkdir", [](const Req& r, Res& res) {
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.isObject()) return replyError(res, "Invalid JSON body", 400);
+        auto body = bodyDoc.root();
+        std::string outName, outPath, err;
+        int status = 500;
+        if (!filebrowser::makeDirectory(body.str("path"), body.str("name"), outName, outPath, err, status)) {
+            return replyError(res, err, status);
+        }
+        auto doc = MutJsonDoc::object();
+        doc.root().set("name", outName).set("path", outPath).set("isDir", true);
+        reply(res, doc);
+    });
+    srv.Post("/api/fs/rename", [](const Req& r, Res& res) {
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.isObject()) return replyError(res, "Invalid JSON body", 400);
+        auto body = bodyDoc.root();
+        std::string outName, outPath, err;
+        int status = 500;
+        if (!filebrowser::renameItem(body.str("path"), body.str("newName"), outName, outPath, err, status)) {
+            return replyError(res, err, status);
+        }
+        auto doc = MutJsonDoc::object();
+        doc.root().set("name", outName).set("path", outPath);
+        reply(res, doc);
+    });
+    srv.Post("/api/fs/delete", [](const Req& r, Res& res) {
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.isObject()) return replyError(res, "Invalid JSON body", 400);
+        auto body = bodyDoc.root();
+        std::vector<std::string> paths;
+        if (body["paths"].isArray()) {
+            body["paths"].forEachArray([&](JsonVal v) {
+                if (v.isString()) paths.push_back(v.str());
+            });
+        } else if (body["path"].isString()) {
+            paths.push_back(body.str("path"));
+        }
+        std::vector<std::string> deleted;
+        std::string err;
+        int status = 500;
+        if (!filebrowser::deleteItems(paths, deleted, err, status)) {
+            return replyError(res, err, status);
+        }
+        auto doc = MutJsonDoc::object();
+        auto arr = doc.root().addArr("deleted");
+        for (const auto& p : deleted) arr.push(p);
+        reply(res, doc);
     });
     srv.Get("/api/sessions/{session}/stats", sessionRoute);
     srv.Post("/api/sessions/{session}/audio", sessionRoute);

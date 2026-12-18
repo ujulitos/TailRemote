@@ -1,4 +1,4 @@
-export const I18N_VERSION = 'd67b497cae38';
+export const I18N_VERSION = 'b88e4e30359a';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -232,6 +232,10 @@ const EN_DICT = {
   "fm.overwriteConfirmOne": "\"{name}\" already exists in the destination. Do you want to overwrite it?",
   "fm.overwriteConfirmMany": "{count} items already exist in the destination ({names}). Do you want to overwrite them?",
   "fm.renameUnsupportedLocal": "This browser does not support renaming local files in this folder.",
+  "fm.drives": "Drives",
+  "fm.retryLocal": "Retry local PC",
+  "fm.localHintConnect": "Make sure TailRemote is open on this device to list its local drives, or open a local folder.",
+  "fm.selectDriveFirst": "Open a drive first (or drop items onto a drive).",
 };
 
 const packs = Object.create(null);

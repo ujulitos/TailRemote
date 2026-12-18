@@ -443,6 +443,139 @@ bool serviceManaged() {
     return cfg->dwStartType != SERVICE_DISABLED;
 }
 
+bool resolveStaleServiceForStandalone(bool interactive) {
+    bool exeMissing = false;
+    bool sameExe = true;
+    bool canDirectUninstall = false;
+    std::wstring serviceExe;
+
+    {
+        ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
+        if (!scm) return true;
+        ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG)};
+        if (!svc) {
+            svc.h = OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS);
+            if (!svc) return true;
+        }
+
+        SERVICE_STATUS_PROCESS ssp{};
+        DWORD needed = 0;
+        if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed)) {
+            return true;
+        }
+        const bool activeState = ssp.dwCurrentState == SERVICE_RUNNING ||
+                                 ssp.dwCurrentState == SERVICE_START_PENDING ||
+                                 ssp.dwCurrentState == SERVICE_CONTINUE_PENDING;
+
+        DWORD cfgBytes = 0;
+        QueryServiceConfigW(svc, nullptr, 0, &cfgBytes);
+        if (cfgBytes == 0) return true;
+        std::vector<BYTE> buf(cfgBytes);
+        auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
+        if (!QueryServiceConfigW(svc, cfg, cfgBytes, &cfgBytes)) {
+            return true;
+        }
+        if (!activeState && cfg->dwStartType == SERVICE_DISABLED) {
+            return true;
+        }
+
+        if (cfg->lpBinaryPathName) {
+            const wchar_t* p = cfg->lpBinaryPathName;
+            while (*p == L' ' || *p == L'\t') ++p;
+            if (*p != L'\0') {
+                int argc = 0;
+                if (LPWSTR* argv = CommandLineToArgvW(p, &argc)) {
+                    if (argc > 0 && argv[0]) serviceExe = argv[0];
+                    LocalFree(argv);
+                }
+            }
+        }
+        if (serviceExe.rfind(L"\\??\\", 0) == 0) {
+            serviceExe.erase(0, 4);
+        }
+
+        const std::wstring currentExe = tv::executablePath();
+        exeMissing = serviceExe.empty() || !tv::fs::exists(serviceExe);
+        sameExe = !exeMissing && !currentExe.empty() &&
+                  _wcsicmp(tv::fs::normalize(serviceExe).c_str(), tv::fs::normalize(currentExe).c_str()) == 0;
+        if (!sameExe) {
+            ScHandle delSvc{OpenServiceW(scm, kServiceName, SERVICE_STOP | DELETE | SERVICE_QUERY_STATUS)};
+            canDirectUninstall = delSvc.h != nullptr;
+        }
+    }
+
+    if (sameExe) {
+        return true;
+    }
+
+    if (!interactive) {
+        return !exeMissing;
+    }
+
+    std::wstring prompt;
+    if (exeMissing) {
+        prompt = L"An older TailRemote background service is still registered";
+        if (!serviceExe.empty()) prompt += L" (missing executable: " + serviceExe + L")";
+        prompt += L" and is blocking this version of TailRemote.\n\nRemove the old TailRemote service now so this version can run?";
+    } else {
+        prompt = L"Another TailRemote background service is currently configured at:\n" + serviceExe +
+                 L"\n\nWhile that service is active, this TailRemote executable cannot host connections on this PC.\n\nRemove that existing TailRemote service now and run this version?";
+    }
+
+    const int choice = MessageBoxW(nullptr, prompt.c_str(), L"TailRemote",
+                                   MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND);
+    if (choice != IDYES) {
+        if (exeMissing) {
+            MessageBoxW(nullptr,
+                        L"TailRemote cannot run while the old background service is still active.\n\nPlease allow removing the old service, or run as Administrator:\nsc.exe stop TailRemote && sc.exe delete TailRemote",
+                        L"TailRemote", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+            return false;
+        }
+        return true;
+    }
+
+    int uninstallStatus = 1;
+    if (canDirectUninstall) {
+        uninstallStatus = tv::uninstallService() == 0 ? 0 : 1;
+    } else {
+        const std::wstring exe = tv::executablePath();
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.lpVerb = L"runas";
+        sei.lpFile = exe.c_str();
+        sei.lpParameters = L"--uninstall-service";
+        sei.nShow = SW_HIDE;
+        if (!ShellExecuteExW(&sei)) {
+            uninstallStatus = GetLastError() == ERROR_CANCELLED ? 2 : 1;
+        } else if (sei.hProcess) {
+            WinHandle proc{sei.hProcess};
+            if (WaitForSingleObject(proc, 20000) != WAIT_OBJECT_0) {
+                uninstallStatus = 3;
+            } else {
+                DWORD exitCode = 1;
+                uninstallStatus = (GetExitCodeProcess(proc, &exitCode) && exitCode == 0) ? 0 : 1;
+            }
+        } else {
+            uninstallStatus = 0;
+        }
+    }
+
+    if (uninstallStatus != 0) {
+        const wchar_t* errMsg = uninstallStatus == 2
+            ? L"Administrator approval was cancelled. The existing TailRemote service was not removed."
+            : L"Could not remove the existing TailRemote service.\n\nTry removing it from an Administrator terminal:\nsc.exe stop TailRemote && sc.exe delete TailRemote";
+        MessageBoxW(nullptr, errMsg, L"TailRemote", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+        return false;
+    }
+
+    for (int i = 0; i < 50; ++i) {
+        if (!tv::serviceManaged()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return true;
+}
+
 int installService() {
     stopUserHost();
     auto exe = executablePath();

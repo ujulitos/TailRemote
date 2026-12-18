@@ -331,6 +331,25 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
         }
         if (hostLocal) {
             payload.set("skippedUpdateVersion", skippedUpdateVersion());
+        } else if (!isDirect) {
+            const std::string viewerIp = peerIP(r);
+            if (!viewerIp.empty()) {
+                std::string viewerFsUrl;
+                if (std::find(net.selfIps.begin(), net.selfIps.end(), viewerIp) != net.selfIps.end()) {
+                    if (!net.authority.empty()) viewerFsUrl = "https://" + net.authority + "/api/fs";
+                } else {
+                    for (const auto& p : net.peers) {
+                        if (!p.dns.empty() && std::find(p.ips.begin(), p.ips.end(), viewerIp) != p.ips.end()) {
+                            viewerFsUrl = "https://" + p.dns + ":7443/api/fs";
+                            break;
+                        }
+                    }
+                }
+                if (!viewerFsUrl.empty()) {
+                    auto viewerUrls = payload.addArr("viewerLocalFsUrls");
+                    viewerUrls.push(viewerFsUrl);
+                }
+            }
         }
         return doc;
     };

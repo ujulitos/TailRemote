@@ -360,6 +360,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
         return result;
     }
 
+    if (!tv::resolveStaleServiceForStandalone(arg != L"--tray")) {
+        return 1;
+    }
+
+    // Wait briefly if a stale service host is still releasing its mutex after uninstall.
+    for (int i = 0; i < 40 && isServiceHostRunning(); ++i) {
+        Sleep(100);
+    }
+
     const bool managedService = tv::serviceManaged();
     const bool serviceMode = managedService || isServiceHostRunning();
     HANDLE hostSingle = nullptr;

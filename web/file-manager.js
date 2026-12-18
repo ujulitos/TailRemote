@@ -172,6 +172,9 @@ function createIconSvg(kind) {
   if (kind === 'folder') {
     p.setAttribute('d', 'M2 4.25A1.25 1.25 0 0 1 3.25 3h2.9l1.3 1.5h5.3A1.25 1.25 0 0 1 14 5.75v6A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75v-7.5Z');
     svg.classList.add('fmIconFolder');
+  } else if (kind === 'drive') {
+    p.setAttribute('d', 'M2.25 4.5A1.5 1.5 0 0 1 3.75 3h8.5a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-7Zm0 4.5h11.5M10.75 11h.01');
+    svg.classList.add('fmIconDrive');
   } else {
     p.setAttribute('d', 'M4 2.25h5.25L12.75 5.75v8A1.25 1.25 0 0 1 11.5 15h-7.5A1.25 1.25 0 0 1 2.75 13.75V3.5A1.25 1.25 0 0 1 4 2.25Z');
     const fold = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -200,11 +203,31 @@ export function installFileManager({
   }
 
   const REMOTE_API = '/api/fs';
-  const configuredLocalApi =
+  const DRIVES_VIEW = '__drives__';
+  const explicitLocalApi =
     typeof window !== 'undefined' && typeof window.__TAILREMOTE_LOCAL_FS__ === 'string' && window.__TAILREMOTE_LOCAL_FS__
       ? window.__TAILREMOTE_LOCAL_FS__.replace(/\/+$/, '')
-      : 'http://127.0.0.1:17581/api/fs';
+      : '';
+  let activeLocalApi = explicitLocalApi || 'http://127.0.0.1:17581/api/fs';
+  let localInitPromise = null;
   const hasFSAccess = typeof window.showDirectoryPicker === 'function';
+
+  function localApiCandidates() {
+    if (explicitLocalApi) return [explicitLocalApi];
+    const list = [];
+    const pushUrl = (raw) => {
+      if (typeof raw !== 'string') return;
+      const clean = raw.trim().replace(/\/+$/, '');
+      if (clean && !list.includes(clean)) list.push(clean);
+    };
+    pushUrl('http://127.0.0.1:17581/api/fs');
+    pushUrl('http://localhost:17581/api/fs');
+    const host = getHost?.();
+    if (Array.isArray(host?.viewerLocalFsUrls)) {
+      for (const u of host.viewerLocalFsUrls) pushUrl(u);
+    }
+    return list;
+  }
 
   // Local mode: 'http' (local TailRemote or simulator), 'fsaccess' (Chrome/Edge picked folder), or 'none' (fallback)
   let localMode = 'none';
@@ -293,6 +316,7 @@ export function installFileManager({
             <p id="fmLocalEmptyHint" class="fmEmptyText"></p>
             <div class="fmEmptyActions">
               <button type="button" id="fmLocalPickDirBig" class="primary"></button>
+              <button type="button" id="fmLocalRetry"></button>
               <button type="button" id="fmLocalUploadFilesBig"></button>
               <button type="button" id="fmLocalUploadDirBig"></button>
             </div>
@@ -433,11 +457,15 @@ export function installFileManager({
     q('fmLocalMkdir').textContent = t('fm.newFolder');
     q('fmLocalDelete').textContent = t('fm.delete');
     q('fmLocalPickDirBig').textContent = t('fm.openLocalFolder');
+    q('fmLocalRetry').textContent = t('fm.retryLocal');
     q('fmLocalUploadFiles').textContent = t('fm.uploadFiles');
     q('fmLocalUploadFilesBig').textContent = t('fm.uploadFiles');
     q('fmLocalUploadDirBig').textContent = t('fm.uploadFolder');
-    q('fmLocalEmptyHint').textContent = hasFSAccess ? t('fm.localHintFull') : t('fm.localHintFallback');
+    q('fmLocalEmptyHint').textContent = !explicitLocalApi
+      ? t('fm.localHintConnect')
+      : (hasFSAccess ? t('fm.localHintFull') : t('fm.localHintFallback'));
     q('fmLocalPickDirBig').hidden = !hasFSAccess;
+    q('fmLocalRetry').hidden = Boolean(explicitLocalApi);
     q('fmLocalUploadFiles').hidden = localMode !== 'none';
     q('fmLocalSearch').placeholder = t('fm.filter');
     renderSortHeaders('fmLocal', localSort);
@@ -595,7 +623,7 @@ export function installFileManager({
   }
 
   function startInlineRename(side, entry, tr, nameWrap, span) {
-    if (inlineRenaming || transferBusy) return;
+    if (entry?.isVolume || inlineRenaming || transferBusy) return;
     if (side === 'local' && localMode === 'fsaccess' && typeof entry.handle?.move !== 'function') {
       showBanner(t('fm.renameUnsupportedLocal'), true);
       return;
@@ -627,8 +655,8 @@ export function installFileManager({
           await api(`${REMOTE_API}/rename`, 'POST', { path: entry.path, newName });
           showBanner(t('fm.renamedDone', { name: newName }));
           await loadRemoteDir(remotePath);
-        } else if (localMode === 'http' && configuredLocalApi) {
-          await api(`${configuredLocalApi}/rename`, 'POST', { path: entry.path, newName });
+        } else if (localMode === 'http' && activeLocalApi) {
+          await api(`${activeLocalApi}/rename`, 'POST', { path: entry.path, newName });
           showBanner(t('fm.renamedDone', { name: newName }));
           await loadLocalHttpDir(localPath);
         } else if (localMode === 'fsaccess' && typeof entry.handle?.move === 'function') {
@@ -703,45 +731,92 @@ export function installFileManager({
     const rSel = Array.from(remoteSelected);
     const lSel = Array.from(localSelected);
     const hasLocalBrowser = localMode === 'http' || localMode === 'fsaccess';
+    const remoteInDrives = remotePath === DRIVES_VIEW;
+    const localInDrives = localMode === 'http' && localPath === DRIVES_VIEW;
+    const lSelActionable = lSel.some((k) => !localEntries.find((e) => (e.path || e.name) === k)?.isVolume);
+    const rSelActionable = rSel.some((k) => !remoteEntries.find((e) => e.path === k)?.isVolume);
 
     q('fmLocalMkdir').hidden = !hasLocalBrowser;
     q('fmLocalDelete').hidden = !hasLocalBrowser;
     q('fmLocalAddressBar').classList.toggle('editable', localMode === 'http');
     q('fmLocalUploadFiles').hidden = hasLocalBrowser;
 
-    q('fmLocalMkdir').disabled = transferBusy || (localMode === 'http' && !localPath);
-    q('fmLocalDelete').disabled = lSel.length === 0 || transferBusy;
+    q('fmLocalMkdir').disabled = transferBusy || (localMode === 'http' && (!localPath || localInDrives));
+    q('fmLocalDelete').disabled = !lSelActionable || transferBusy;
 
-    q('fmRemoteMkdir').disabled = !remotePath || transferBusy;
-    q('fmRemoteDelete').disabled = rSel.length === 0 || transferBusy;
+    q('fmRemoteMkdir').disabled = !remotePath || remoteInDrives || transferBusy;
+    q('fmRemoteDelete').disabled = !rSelActionable || transferBusy;
 
-    q('fmSendRight').disabled = lSel.length === 0 || !remotePath || transferBusy;
-    q('fmSendLeft').disabled = rSel.length === 0 || transferBusy;
+    q('fmSendRight').disabled = !lSelActionable || !remotePath || remoteInDrives || transferBusy;
+    q('fmSendLeft').disabled = !rSelActionable || localInDrives || transferBusy;
   }
 
-  // ---- Render Remote Pane ----
-  function renderRemoteRoots() {
-    const bar = q('fmRootsBar');
+  function formatDriveLabel(root) {
+    const name = String(root?.name || '').trim();
+    const path = String(root?.path || '').trim();
+    if (!name) return path;
+    const cleanPath = path.replace(/[\\/]+$/, '').toUpperCase();
+    if (cleanPath && !name.toUpperCase().includes(cleanPath)) {
+      return `${name} (${path})`;
+    }
+    return name;
+  }
+
+  function buildDriveEntries(roots) {
+    return (roots || []).map((root) => ({
+      name: formatDriveLabel(root),
+      path: root.path,
+      isDir: true,
+      isVolume: true,
+      size: 0,
+      mtime: 0,
+    }));
+  }
+
+  function renderRootBarChips({ bar, roots, currentPath, onSelectDrives, onSelectRoot }) {
     bar.innerHTML = '';
-    if (!remoteMeta?.roots) return;
-    const active = activeRootPath(remotePath, remoteMeta.roots);
-    for (const root of remoteMeta.roots) {
+    if (!Array.isArray(roots) || roots.length === 0) return;
+    const drivesBtn = document.createElement('button');
+    drivesBtn.type = 'button';
+    drivesBtn.className = 'fmRootChip fmRootDrivesChip';
+    if (currentPath === DRIVES_VIEW) drivesBtn.classList.add('active');
+    drivesBtn.textContent = '🖥 ' + t('fm.drives');
+    drivesBtn.title = t('fm.drives');
+    drivesBtn.onclick = onSelectDrives;
+    bar.append(drivesBtn);
+
+    const active = currentPath === DRIVES_VIEW ? '' : activeRootPath(currentPath, roots);
+    for (const root of roots) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'fmRootChip';
       if (active && active === root.path) btn.classList.add('active');
-      btn.textContent = '💾 ' + root.name;
+      btn.textContent = '💾 ' + (root.name || root.path);
       btn.title = root.path;
-      btn.onclick = () => { void loadRemoteDir(root.path); };
+      btn.onclick = () => onSelectRoot(root.path);
       bar.append(btn);
     }
+  }
+
+  // ---- Render Remote Pane ----
+  function renderRemoteRoots() {
+    renderRootBarChips({
+      bar: q('fmRootsBar'),
+      roots: remoteMeta?.roots,
+      currentPath: remotePath,
+      onSelectDrives: () => { void loadRemoteDir(DRIVES_VIEW); },
+      onSelectRoot: (rootPath) => { void loadRemoteDir(rootPath); },
+    });
   }
 
   function renderRemoteCrumbs() {
     const wrap = q('fmRemoteCrumbs');
     wrap.innerHTML = '';
+    const hasRoots = Boolean(remoteMeta?.roots?.length);
     const sep = remoteMeta?.separator || '/';
-    const crumbs = splitBreadcrumbs(remotePath, sep);
+    const crumbs = remotePath === DRIVES_VIEW
+      ? [{ label: t('fm.drives'), path: DRIVES_VIEW }]
+      : (hasRoots ? [{ label: t('fm.drives'), path: DRIVES_VIEW }, ...splitBreadcrumbs(remotePath, sep)] : splitBreadcrumbs(remotePath, sep));
     crumbs.forEach((crumb, idx) => {
       if (idx > 0) {
         const sepEl = document.createElement('span');
@@ -753,14 +828,14 @@ export function installFileManager({
       btn.type = 'button';
       btn.className = 'fmCrumbBtn';
       btn.textContent = crumb.label;
-      btn.title = crumb.path;
+      btn.title = crumb.path === DRIVES_VIEW ? t('fm.drives') : crumb.path;
       btn.onclick = (ev) => {
         ev.stopPropagation();
         void loadRemoteDir(crumb.path);
       };
       wrap.append(btn);
     });
-    q('fmRemoteUp').disabled = !remoteParent;
+    q('fmRemoteUp').disabled = remotePath === DRIVES_VIEW || (!remoteParent && !hasRoots);
     q('fmRemoteSub').textContent = `${remoteEntries.length} ${t('fm.items')}`;
   }
 
@@ -795,7 +870,7 @@ export function installFileManager({
     msgBox.hidden = true;
     for (const entry of visible) {
       const tr = document.createElement('tr');
-      tr.draggable = true;
+      tr.draggable = !entry.isVolume;
       const isSelected = remoteSelected.has(entry.path);
       if (isSelected) tr.classList.add('selected');
 
@@ -804,8 +879,10 @@ export function installFileManager({
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = isSelected;
+      cb.disabled = Boolean(entry.isVolume);
       cb.onclick = (ev) => {
         ev.stopPropagation();
+        if (entry.isVolume) return;
         if (cb.checked) remoteSelected.add(entry.path);
         else remoteSelected.delete(entry.path);
         tr.classList.toggle('selected', cb.checked);
@@ -817,7 +894,7 @@ export function installFileManager({
       tdName.className = 'fmColName';
       const nameWrap = document.createElement('span');
       nameWrap.className = 'fmNameCell';
-      nameWrap.append(createIconSvg(entry.isDir ? 'folder' : 'file'));
+      nameWrap.append(createIconSvg(entry.isVolume ? 'drive' : entry.isDir ? 'folder' : 'file'));
       const span = document.createElement('span');
       span.className = 'fmEntryName';
       span.textContent = entry.name;
@@ -845,6 +922,7 @@ export function installFileManager({
           return;
         }
         const alreadySingleSelected =
+          !entry.isVolume &&
           remoteSelected.size === 1 &&
           remoteSelected.has(entry.path) &&
           lastRowClick.side === 'remote' &&
@@ -917,6 +995,25 @@ export function installFileManager({
   }
 
   async function loadRemoteDir(targetPath) {
+    if (targetPath === DRIVES_VIEW) {
+      try {
+        remoteMeta = await api(`${REMOTE_API}/roots`);
+      } catch (err) {
+        if (!remoteMeta) {
+          showBanner(err.message || t('fm.loadError'), true);
+          return;
+        }
+      }
+      remotePath = DRIVES_VIEW;
+      remoteParent = '';
+      remoteEntries = buildDriveEntries(remoteMeta?.roots);
+      remoteSelected.clear();
+      remoteLoading = false;
+      renderRemoteRoots();
+      renderRemoteCrumbs();
+      renderRemoteList();
+      return;
+    }
     const hadPrevious = Boolean(remotePath);
     if (!hadPrevious) {
       remoteLoading = true;
@@ -941,14 +1038,18 @@ export function installFileManager({
         renderRemoteRoots();
         renderRemoteCrumbs();
         renderRemoteList();
+        showBanner(err.message || t('fm.loadError'), true);
+      } else if (remoteMeta?.roots?.length) {
+        await loadRemoteDir(DRIVES_VIEW);
+        showBanner(err.message || t('fm.loadError'), true);
       } else {
         remoteEntries = [];
         renderRemoteList();
         q('fmRemoteTable').hidden = true;
         q('fmRemoteMessage').hidden = false;
         q('fmRemoteMessage').textContent = err.message || t('fm.loadError');
+        showBanner(err.message || t('fm.loadError'), true);
       }
-      showBanner(err.message || t('fm.loadError'), true);
     }
   }
 
@@ -957,7 +1058,8 @@ export function installFileManager({
       remoteMeta = await api(`${REMOTE_API}/roots`);
       applyLabels();
       renderRemoteRoots();
-      await loadRemoteDir(remotePath || remoteMeta.home || '');
+      const initialPath = remotePath || remoteMeta.home || (remoteMeta.roots?.length ? DRIVES_VIEW : '');
+      await loadRemoteDir(initialPath);
     } catch (err) {
       q('fmRemoteTable').hidden = true;
       q('fmRemoteMessage').hidden = false;
@@ -975,31 +1077,30 @@ export function installFileManager({
 
   function renderLocalRoots() {
     const bar = q('fmLocalRootsBar');
-    bar.innerHTML = '';
-    if (localMode !== 'http' || !localMeta?.roots) {
+    if (localMode !== 'http' || !localMeta?.roots?.length) {
+      bar.innerHTML = '';
       bar.hidden = true;
       return;
     }
     bar.hidden = false;
-    const active = activeRootPath(localPath, localMeta.roots);
-    for (const root of localMeta.roots) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'fmRootChip';
-      if (active && active === root.path) btn.classList.add('active');
-      btn.textContent = '💾 ' + root.name;
-      btn.title = root.path;
-      btn.onclick = () => { void loadLocalHttpDir(root.path); };
-      bar.append(btn);
-    }
+    renderRootBarChips({
+      bar,
+      roots: localMeta.roots,
+      currentPath: localPath,
+      onSelectDrives: () => { void loadLocalHttpDir(DRIVES_VIEW); },
+      onSelectRoot: (rootPath) => { void loadLocalHttpDir(rootPath); },
+    });
   }
 
   function renderLocalCrumbs() {
     const wrap = q('fmLocalCrumbs');
     wrap.innerHTML = '';
     if (localMode === 'http') {
+      const hasRoots = Boolean(localMeta?.roots?.length);
       const sep = localMeta?.separator || '/';
-      const crumbs = splitBreadcrumbs(localPath, sep);
+      const crumbs = localPath === DRIVES_VIEW
+        ? [{ label: t('fm.drives'), path: DRIVES_VIEW }]
+        : (hasRoots ? [{ label: t('fm.drives'), path: DRIVES_VIEW }, ...splitBreadcrumbs(localPath, sep)] : splitBreadcrumbs(localPath, sep));
       crumbs.forEach((crumb, idx) => {
         if (idx > 0) {
           const sepEl = document.createElement('span');
@@ -1011,14 +1112,14 @@ export function installFileManager({
         btn.type = 'button';
         btn.className = 'fmCrumbBtn';
         btn.textContent = crumb.label;
-        btn.title = crumb.path;
+        btn.title = crumb.path === DRIVES_VIEW ? t('fm.drives') : crumb.path;
         btn.onclick = (ev) => {
           ev.stopPropagation();
           void loadLocalHttpDir(crumb.path);
         };
         wrap.append(btn);
       });
-      q('fmLocalUp').disabled = !localParent;
+      q('fmLocalUp').disabled = localPath === DRIVES_VIEW || (!localParent && !hasRoots);
     } else if (localMode === 'fsaccess') {
       localStack.forEach((node, idx) => {
         if (idx > 0) {
@@ -1073,7 +1174,7 @@ export function installFileManager({
 
     for (const entry of visible) {
       const tr = document.createElement('tr');
-      tr.draggable = true;
+      tr.draggable = !entry.isVolume;
       const key = entry.path || entry.name;
       const isSelected = localSelected.has(key);
       if (isSelected) tr.classList.add('selected');
@@ -1083,8 +1184,10 @@ export function installFileManager({
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = isSelected;
+      cb.disabled = Boolean(entry.isVolume);
       cb.onclick = (ev) => {
         ev.stopPropagation();
+        if (entry.isVolume) return;
         if (cb.checked) localSelected.add(key);
         else localSelected.delete(key);
         tr.classList.toggle('selected', cb.checked);
@@ -1096,7 +1199,7 @@ export function installFileManager({
       tdName.className = 'fmColName';
       const nameWrap = document.createElement('span');
       nameWrap.className = 'fmNameCell';
-      nameWrap.append(createIconSvg(entry.isDir ? 'folder' : 'file'));
+      nameWrap.append(createIconSvg(entry.isVolume ? 'drive' : entry.isDir ? 'folder' : 'file'));
       const span = document.createElement('span');
       span.className = 'fmEntryName';
       span.textContent = entry.name;
@@ -1124,6 +1227,7 @@ export function installFileManager({
           return;
         }
         const alreadySingleSelected =
+          !entry.isVolume &&
           localSelected.size === 1 &&
           localSelected.has(key) &&
           lastRowClick.side === 'local' &&
@@ -1210,7 +1314,19 @@ export function installFileManager({
   }
 
   async function loadLocalHttpDir(targetPath) {
-    if (!configuredLocalApi) return;
+    if (!activeLocalApi) return;
+    if (targetPath === DRIVES_VIEW) {
+      try {
+        localMeta = await api(`${activeLocalApi}/roots`);
+      } catch {}
+      localPath = DRIVES_VIEW;
+      localParent = '';
+      localEntries = buildDriveEntries(localMeta?.roots);
+      localSelected.clear();
+      localLoading = false;
+      renderLocalList();
+      return;
+    }
     const hadPrevious = Boolean(localPath);
     if (!hadPrevious) {
       localLoading = true;
@@ -1218,8 +1334,8 @@ export function installFileManager({
     }
     try {
       const url = targetPath
-        ? `${configuredLocalApi}/list?path=${encodeURIComponent(targetPath)}`
-        : `${configuredLocalApi}/list`;
+        ? `${activeLocalApi}/list?path=${encodeURIComponent(targetPath)}`
+        : `${activeLocalApi}/list`;
       const data = await api(url);
       localPath = data.path || '';
       localParent = data.parent || '';
@@ -1230,35 +1346,54 @@ export function installFileManager({
     } catch (err) {
       localLoading = false;
       if (!hadPrevious) {
-        localEntries = [];
+        if (localMeta?.roots?.length) {
+          await loadLocalHttpDir(DRIVES_VIEW);
+        } else {
+          localEntries = [];
+          renderLocalList();
+        }
+      } else {
+        renderLocalList();
       }
-      renderLocalList();
       showBanner(err.message || t('fm.loadError'), true);
     }
   }
 
   async function initLocalHttp() {
-    if (!configuredLocalApi) return;
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 2000);
-      let resp;
-      try {
-        resp = await fetch(`${configuredLocalApi}/roots`, { cache: 'no-store', signal: ctrl.signal });
-      } finally {
-        clearTimeout(timer);
+    if (localInitPromise) return localInitPromise;
+    localInitPromise = (async () => {
+      for (const candidate of localApiCandidates()) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 2000);
+        try {
+          const resp = await fetch(`${candidate}/roots`, { cache: 'no-store', signal: ctrl.signal });
+          if (!resp.ok) continue;
+          const data = await resp.json();
+          if (!Array.isArray(data?.roots)) continue;
+          activeLocalApi = candidate;
+          localMeta = data;
+          localMode = 'http';
+          applyLabels();
+          const initialLocal = localPath || localMeta.home || (localMeta.roots.length ? DRIVES_VIEW : '');
+          await loadLocalHttpDir(initialLocal);
+          return true;
+        } catch {
+          // Try next endpoint candidate (loopback HTTP vs localhost vs viewerLocalFsUrls HTTPS).
+        } finally {
+          clearTimeout(timer);
+        }
       }
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      localMeta = await resp.json();
-      localMode = 'http';
-      applyLabels();
-      await loadLocalHttpDir(localPath || localMeta.home || '');
-    } catch {
       if (localMode !== 'fsaccess') {
         localMode = 'none';
         applyLabels();
         renderLocalList();
       }
+      return false;
+    })();
+    try {
+      return await localInitPromise;
+    } finally {
+      localInitPromise = null;
     }
   }
 
@@ -1319,7 +1454,9 @@ export function installFileManager({
     const area = q('fmRemoteDropArea');
     const ov = q('fmRemoteDropOverlay');
     area.classList.add('dragover');
-    const label = targetFolderName || remotePath.split(/[\\/]/).filter(Boolean).pop() || t('fm.remoteTitle');
+    const label = targetFolderName ||
+      (remotePath === DRIVES_VIEW ? t('fm.drives') : remotePath.split(/[\\/]/).filter(Boolean).pop()) ||
+      t('fm.remoteTitle');
     ov.textContent = t('fm.dropToUpload', { target: label });
     ov.hidden = false;
   }
@@ -1391,7 +1528,11 @@ export function installFileManager({
   }
 
   async function uploadOsBatchToRemote(fileItems, dirRels, destDir = remotePath) {
-    if (!destDir || (!fileItems.length && !dirRels.length) || transferBusy) return;
+    if (!destDir || destDir === DRIVES_VIEW) {
+      if (fileItems.length || dirRels.length) showBanner(t('fm.selectDriveFirst'), true);
+      return;
+    }
+    if ((!fileItems.length && !dirRels.length) || transferBusy) return;
     const topNames = [
       ...dirRels.map((d) => d.split('/')[0]),
       ...fileItems.map((it) => (it.relPath || it.file.name).split('/')[0]),
@@ -1442,13 +1583,18 @@ export function installFileManager({
   }
 
   async function transferLocalToRemote(entries, targetRemotePath = remotePath) {
-    if (!entries?.length || !targetRemotePath || transferBusy) return;
+    const actionable = (entries || []).filter((e) => !e?.isVolume);
+    if (!actionable.length || transferBusy) return;
+    if (!targetRemotePath || targetRemotePath === DRIVES_VIEW) {
+      showBanner(t('fm.selectDriveFirst'), true);
+      return;
+    }
 
     // Mode 1: Local is File System Access API
     if (localMode === 'fsaccess') {
       const files = [];
       const dirs = [];
-      for (const entry of entries) {
+      for (const entry of actionable) {
         if (entry.isDir && entry.handle) {
           await walkFsAccessDir(entry.handle, entry.name, files, dirs);
         } else if (entry.handle) {
@@ -1460,12 +1606,12 @@ export function installFileManager({
       return;
     }
 
-    // Mode 2: Local is HTTP peer (e.g. 2-machine simulator)
-    if (localMode === 'http' && configuredLocalApi) {
+    // Mode 2: Local is HTTP peer (local TailRemote host or 2-machine simulator)
+    if (localMode === 'http' && activeLocalApi) {
       const decision = await checkOverwriteConflicts({
         apiBase: REMOTE_API,
         dirPath: targetRemotePath,
-        incomingNames: entries.map((e) => e.name),
+        incomingNames: actionable.map((e) => e.name),
       });
       if (!decision.proceed) return;
       const overwrite = decision.overwrite;
@@ -1478,7 +1624,7 @@ export function installFileManager({
       const dirs = [];
       try {
         setProgress(true, t('fm.scanning'), 0, '');
-        await walkHttpFsTree(configuredLocalApi, entries, '', files, dirs);
+        await walkHttpFsTree(activeLocalApi, actionable, '', files, dirs);
         if (dirs.length) {
           await ensureHttpDirs(REMOTE_API, targetRemotePath, dirs, remoteSep);
         }
@@ -1494,7 +1640,7 @@ export function installFileManager({
           setProgress(true, label, totalBytes > 0 ? (doneBytes / totalBytes) * 100 : 0, `${formatBytes(doneBytes)} / ${formatBytes(totalBytes)}`);
           const ctrl = new AbortController();
           activeAbort = ctrl;
-          const resp = await fetch(`${configuredLocalApi}/download?path=${encodeURIComponent(item.sourcePath)}`, {
+          const resp = await fetch(`${activeLocalApi}/download?path=${encodeURIComponent(item.sourcePath)}`, {
             cache: 'no-store',
             signal: ctrl.signal,
           });
@@ -1527,16 +1673,20 @@ export function installFileManager({
   }
 
   async function transferRemoteToLocal(entries, opts = {}) {
-    if (!entries?.length || transferBusy) return;
+    const actionable = (entries || []).filter((e) => !e?.isVolume);
+    if (!actionable.length || transferBusy) return;
 
-    // Mode 1: Local is HTTP peer (2-machine simulator) -> supports FULL recursive folder & file transfer!
-    if (localMode === 'http' && configuredLocalApi) {
+    // Mode 1: Local is HTTP peer (local TailRemote host or 2-machine simulator) -> supports FULL recursive folder & file transfer!
+    if (localMode === 'http' && activeLocalApi) {
       const destDir = opts.targetLocalPath || localPath;
-      if (!destDir) return;
+      if (!destDir || destDir === DRIVES_VIEW) {
+        showBanner(t('fm.selectDriveFirst'), true);
+        return;
+      }
       const decision = await checkOverwriteConflicts({
-        apiBase: configuredLocalApi,
+        apiBase: activeLocalApi,
         dirPath: destDir,
-        incomingNames: entries.map((e) => e.name),
+        incomingNames: actionable.map((e) => e.name),
       });
       if (!decision.proceed) return;
       const overwrite = decision.overwrite;
@@ -1549,9 +1699,9 @@ export function installFileManager({
       const dirs = [];
       try {
         setProgress(true, t('fm.scanning'), 0, '');
-        await walkHttpFsTree(REMOTE_API, entries, '', files, dirs);
+        await walkHttpFsTree(REMOTE_API, actionable, '', files, dirs);
         if (dirs.length) {
-          await ensureHttpDirs(configuredLocalApi, destDir, dirs, localSep);
+          await ensureHttpDirs(activeLocalApi, destDir, dirs, localSep);
         }
         const totalBytes = files.reduce((acc, f) => acc + f.size, 0);
         let doneBytes = 0;
@@ -1573,7 +1723,7 @@ export function installFileManager({
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const blob = await resp.blob();
           if (transferCancelled) break;
-          await uploadBlobToApi(configuredLocalApi, blob, item.name, destDir, item.relPath, overwrite, (loaded) => {
+          await uploadBlobToApi(activeLocalApi, blob, item.name, destDir, item.relPath, overwrite, (loaded) => {
             const cur = doneBytes + loaded;
             const pct = totalBytes > 0 ? (cur / totalBytes) * 100 : 100;
             const elapsed = Math.max(0.1, (performance.now() - startedAt) / 1000);
@@ -1751,6 +1901,7 @@ export function installFileManager({
   }
 
   q('fmLocalPickDirBig').onclick = pickLocalFolder;
+  q('fmLocalRetry').onclick = () => { void initLocalHttp(); };
   q('fmLocalUploadFiles').onclick = () => q('fmFileInput').click();
   q('fmLocalUploadFilesBig').onclick = () => q('fmFileInput').click();
   q('fmLocalUploadDirBig').onclick = () => q('fmDirInput').click();
@@ -1776,8 +1927,12 @@ export function installFileManager({
   };
 
   q('fmLocalUp').onclick = () => {
-    if (localMode === 'http' && localParent) {
-      void loadLocalHttpDir(localParent);
+    if (localMode === 'http') {
+      if (localParent) {
+        void loadLocalHttpDir(localParent);
+      } else if (localPath !== DRIVES_VIEW && localMeta?.roots?.length) {
+        void loadLocalHttpDir(DRIVES_VIEW);
+      }
     } else if (localMode === 'fsaccess' && localStack.length > 1) {
       localStack.pop();
       void loadLocalFsAccessDir();
@@ -1803,7 +1958,7 @@ export function installFileManager({
     form.hidden = false;
     crumbs.hidden = true;
     const inp = q('fmLocalPathInput');
-    inp.value = localPath;
+    inp.value = localPath === DRIVES_VIEW ? '' : localPath;
     inp.focus();
     inp.select();
   }
@@ -1834,14 +1989,14 @@ export function installFileManager({
   });
 
   q('fmLocalMkdir').onclick = () => {
-    if (localMode === 'none') return;
+    if (localMode === 'none' || (localMode === 'http' && localPath === DRIVES_VIEW)) return;
     openInlineInput({
       label: t('fm.newFolderPrompt'),
       confirmLabel: t('fm.create'),
       onConfirm: async (name) => {
         try {
           if (localMode === 'http') {
-            await api(`${configuredLocalApi}/mkdir`, 'POST', { path: localPath, name });
+            await api(`${activeLocalApi}/mkdir`, 'POST', { path: localPath, name });
             showBanner(t('fm.folderCreated', { name }));
             await loadLocalHttpDir(localPath);
           } else if (localMode === 'fsaccess') {
@@ -1858,7 +2013,7 @@ export function installFileManager({
     });
   };
   q('fmLocalDelete').onclick = () => {
-    const keys = Array.from(localSelected);
+    const keys = Array.from(localSelected).filter((k) => !localEntries.find((e) => (e.path || e.name) === k)?.isVolume);
     if (!keys.length) return;
     const label = keys.length === 1
       ? t('fm.deleteConfirmOne', { name: localEntries.find((e) => (e.path || e.name) === keys[0])?.name || keys[0] })
@@ -1870,7 +2025,7 @@ export function installFileManager({
       onConfirm: async () => {
         try {
           if (localMode === 'http') {
-            await api(`${configuredLocalApi}/delete`, 'POST', { paths: keys });
+            await api(`${activeLocalApi}/delete`, 'POST', { paths: keys });
             showBanner(t('fm.deletedDone', { count: keys.length }));
             await loadLocalHttpDir(localPath);
           } else if (localMode === 'fsaccess') {
@@ -1888,16 +2043,17 @@ export function installFileManager({
   };
 
   q('fmSendRight').onclick = () => {
-    const chosen = localEntries.filter((e) => localSelected.has(e.path || e.name));
+    const chosen = localEntries.filter((e) => !e.isVolume && localSelected.has(e.path || e.name));
     void transferLocalToRemote(chosen);
   };
   q('fmSendLeft').onclick = () => {
-    const chosen = remoteEntries.filter((e) => remoteSelected.has(e.path));
+    const chosen = remoteEntries.filter((e) => !e.isVolume && remoteSelected.has(e.path));
     void transferRemoteToLocal(chosen);
   };
 
   q('fmRemoteUp').onclick = () => {
     if (remoteParent) void loadRemoteDir(remoteParent);
+    else if (remotePath !== DRIVES_VIEW && remoteMeta?.roots?.length) void loadRemoteDir(DRIVES_VIEW);
   };
   q('fmRemoteRefresh').onclick = () => { void loadRemoteDir(remotePath); };
   q('fmRemoteSearch').oninput = (e) => {
@@ -1919,7 +2075,7 @@ export function installFileManager({
     form.hidden = false;
     crumbs.hidden = true;
     const inp = q('fmPathInput');
-    inp.value = remotePath;
+    inp.value = remotePath === DRIVES_VIEW ? '' : remotePath;
     inp.focus();
     inp.select();
   }
@@ -1949,7 +2105,7 @@ export function installFileManager({
   });
 
   q('fmRemoteMkdir').onclick = () => {
-    if (!remotePath) return;
+    if (!remotePath || remotePath === DRIVES_VIEW) return;
     openInlineInput({
       label: t('fm.newFolderPrompt'),
       confirmLabel: t('fm.create'),
@@ -1966,7 +2122,7 @@ export function installFileManager({
   };
 
   q('fmRemoteDelete').onclick = () => {
-    const paths = Array.from(remoteSelected);
+    const paths = Array.from(remoteSelected).filter((p) => !remoteEntries.find((e) => e.path === p)?.isVolume);
     if (!paths.length) return;
     const label = paths.length === 1
       ? t('fm.deleteConfirmOne', { name: remoteEntries.find((e) => e.path === paths[0])?.name || paths[0] })
@@ -2065,7 +2221,22 @@ export function installFileManager({
       onOpenChange?.(true);
     }
     void initRemote();
-    if (configuredLocalApi && localMode !== 'fsaccess') {
+    if (localMode !== 'fsaccess') {
+      void initLocalHttp();
+    }
+  }
+
+  function refreshHost() {
+    applyLabels();
+    if (remotePath) {
+      renderRemoteRoots();
+      renderRemoteCrumbs();
+    }
+    if (localMode === 'http' && localPath) {
+      renderLocalRoots();
+      renderLocalCrumbs();
+    }
+    if (dialog.open && localMode === 'none') {
       void initLocalHttp();
     }
   }
@@ -2085,6 +2256,6 @@ export function installFileManager({
     open,
     close,
     isOpen: () => dialog.open,
-    refreshHost: applyLabels,
+    refreshHost,
   };
 }

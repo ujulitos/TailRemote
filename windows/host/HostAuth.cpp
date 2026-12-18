@@ -243,11 +243,22 @@ std::string toLowerAscii(std::string_view s) {
     return out;
 }
 
-bool isTrustedLocalFsOrigin(const std::string& rawOrigin, const Tailnet& net) {
+bool isTrustedLocalFsOrigin(const std::string& rawOrigin, const Tailnet& net, int port) {
     if (rawOrigin.empty()) return false;
     std::string lower = toLowerAscii(rawOrigin);
+    if (lower == "http://127.0.0.1:" + std::to_string(port) ||
+        lower == "http://localhost:" + std::to_string(port)) {
+        return true;
+    }
+    if (!net.authority.empty() && lower == "https://" + toLowerAscii(net.authority)) {
+        return true;
+    }
     for (const auto& p : net.peers) {
         if (!p.url.empty() && toLowerAscii(p.url) == lower) return true;
+        if (!p.dns.empty()) {
+            std::string dns = toLowerAscii(p.dns);
+            if (lower == "https://" + dns + ":7443" || lower == "https://" + dns) return true;
+        }
     }
     if (!net.authority.empty()) {
         auto dot = net.authority.find('.');
@@ -261,10 +272,19 @@ bool isTrustedLocalFsOrigin(const std::string& rawOrigin, const Tailnet& net) {
             }
         }
     }
-    if (lower.starts_with("http://") && lower.ends_with(":7444") && lower.find('/', 7) == std::string::npos) {
-        std::string hostPart = lower.substr(7, lower.size() - 7 - 5);
-        if (hostPart.starts_with("192.168.") || hostPart.starts_with("10.") || hostPart.starts_with("100.")) {
-            return true;
+    if (lower.starts_with("http://") && lower.find('/', 7) == std::string::npos) {
+        auto colon = lower.rfind(':');
+        if (colon != std::string::npos && colon > 7 && colon + 1 < lower.size()) {
+            bool validPort = true;
+            for (size_t i = colon + 1; i < lower.size(); ++i) {
+                if (lower[i] < '0' || lower[i] > '9') { validPort = false; break; }
+            }
+            if (validPort) {
+                std::string hostPart = lower.substr(7, colon - 7);
+                if (hostPart.starts_with("192.168.") || hostPart.starts_with("10.") || hostPart.starts_with("100.")) {
+                    return true;
+                }
+            }
         }
     }
     return false;
@@ -285,25 +305,6 @@ void registerTailnetAuth(http::Server& server, const bool& test, const int& port
         bool hostLocal = local(r);
         auto host = r.get_header_value("Host");
         bool allowed = hostLocal;
-        bool trustedLocalFsCors = false;
-        std::string reqOrigin = r.get_header_value("Origin");
-        if (hostLocal && r.path.starts_with("/api/fs/") && !reqOrigin.empty()) {
-            std::lock_guard lock(mutex);
-            if (isTrustedLocalFsOrigin(reqOrigin, net)) {
-                trustedLocalFsCors = true;
-                applyLocalFsCors(res, reqOrigin);
-            }
-        }
-        if (hostLocal && r.path.starts_with("/api/fs/") && r.method == "OPTIONS") {
-            if (trustedLocalFsCors) {
-                res.status = 204;
-                res.set_header("Cache-Control", "no-store");
-                res.set_content("", "text/plain");
-            } else {
-                replyError(res, "Origin not allowed", 403);
-            }
-            return http::Server::HandlerResponse::Handled;
-        }
         if (!allowed && !test && !r.has_header("Tailscale-Funnel-Request")) {
             if (isLoopbackPeerSystemTailscaled(r.remote_port, port)) {
                 std::lock_guard lock(mutex);
@@ -319,6 +320,25 @@ void registerTailnetAuth(http::Server& server, const bool& test, const int& port
                     }
                 }
             }
+        }
+        bool trustedLocalFsCors = false;
+        std::string reqOrigin = r.get_header_value("Origin");
+        if (allowed && r.path.starts_with("/api/fs/") && !reqOrigin.empty()) {
+            std::lock_guard lock(mutex);
+            if (isTrustedLocalFsOrigin(reqOrigin, net, port)) {
+                trustedLocalFsCors = true;
+                applyLocalFsCors(res, reqOrigin);
+            }
+        }
+        if (allowed && r.path.starts_with("/api/fs/") && r.method == "OPTIONS") {
+            if (trustedLocalFsCors) {
+                res.status = 204;
+                res.set_header("Cache-Control", "no-store");
+                res.set_content("", "text/plain");
+            } else {
+                replyError(res, "Origin not allowed", 403);
+            }
+            return http::Server::HandlerResponse::Handled;
         }
         if (!allowed || r.has_header("Tailscale-Funnel-Request") ||
             (r.method != "GET" && r.method != "HEAD" && !trustedLocalFsCors &&

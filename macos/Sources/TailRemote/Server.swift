@@ -300,8 +300,10 @@ actor HostHTTPServer {
             return .error("Private connection required.", status: 403)
         }
         let localAuthority = await listeningPort.map { "127.0.0.1:\($0)" }
-        let local = host == localAuthority && headers["x-forwarded-for"] == nil
-        let origin = (local ? "http://" : "https://") + host
+        let localhostAuthority = await listeningPort.map { "localhost:\($0)" }
+        let lowerHost = host.lowercased()
+        let local = (lowerHost == localAuthority || lowerHost == localhostAuthority) && headers["x-forwarded-for"] == nil
+        let origin = (local ? "http://" : "https://") + (local ? lowerHost : host)
         guard local || (origin == remoteOrigin && headers["x-forwarded-for"] != nil) else {
             return .error("Unknown host.", status: 403)
         }
@@ -791,7 +793,7 @@ actor HostHTTPServer {
         if request.path == "/api/files/download" && request.method == "GET" {
             return await handleFileDownload(request)
         }
-        if request.path.hasPrefix("/api/fs/") && local {
+        if request.path.hasPrefix("/api/fs/") && (local || !direct) {
             let corsOrigin = trustedCORSOrigin(for: request.headers["origin"])
             if request.method == "OPTIONS" {
                 guard let corsOrigin else {

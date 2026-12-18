@@ -208,5 +208,9 @@
   "fm.overwriteConfirmBtn": "Sobrescribir",
   "fm.overwriteConfirmOne": "«{name}» ya existe en el destino. ¿Deseas sobrescribirlo?",
   "fm.overwriteConfirmMany": "{count} elementos ya existen en el destino ({names}). ¿Deseas sobrescribirlos?",
-  "fm.renameUnsupportedLocal": "Este navegador no permite renombrar archivos locales en esta carpeta."
+  "fm.renameUnsupportedLocal": "Este navegador no permite renombrar archivos locales en esta carpeta.",
+  "fm.drives": "Unidades",
+  "fm.retryLocal": "Reintentar equipo local",
+  "fm.localHintConnect": "Asegúrate de que TailRemote esté abierto en este equipo para listar sus unidades de disco, o abre una carpeta local.",
+  "fm.selectDriveFirst": "Abre primero una unidad de disco (o suelta los elementos sobre una unidad)."
 }

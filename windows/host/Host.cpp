@@ -127,7 +127,15 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     using Clock = std::chrono::steady_clock;
     std::optional<Clock::time_point> idleSince;
     bool restorePending=physicalModes;
-    const std::function<bool(const Req&)> local = [&](const Req& r){ return r.get_header_value("Host") == localHost && !r.has_header("X-Forwarded-For"); };
+    const std::string localhostAuthority = localHost.rfind("127.0.0.1:", 0) == 0 ? "localhost:" + localHost.substr(10) : std::string();
+    const std::function<bool(const Req&)> local = [&](const Req& r){
+        if (r.has_header("X-Forwarded-For")) return false;
+        std::string host = r.get_header_value("Host");
+        for (char& c : host) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return host == localHost || (!localhostAuthority.empty() && host == localhostAuthority);
+    };
     registerTailnetAuth(server, test, port, local, mutex, net);
     updater::RemoteManager updaterMgr;
     updaterMgr.setOnStateChanged([&](const updater::RemoteSnapshot& snap) {

@@ -26,6 +26,7 @@ bool syncInputDesktop();
 bool triggerRemoteSas();
 bool serviceInstalled();
 bool serviceManaged();
+bool resolveStaleServiceForStandalone(bool interactive);
 ServiceChildExit lastServiceChildExit();
 int installService();
 int uninstallService();

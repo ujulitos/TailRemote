@@ -293,6 +293,14 @@ final class HostController {
         if !req.direct {
             let wakeable = wakeablePeersPayload(localLANs: localLANs)
             if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }
+            if !req.local, let clientIP = req.clientIP {
+                if access?.addresses.contains(clientIP) == true, let selfURL = access?.url.absoluteString {
+                    status["viewerLocalFsUrls"] = ["\(selfURL)/api/fs"]
+                } else if let viewer = access?.peers.first(where: { $0.TailscaleIPs?.contains(clientIP) == true }),
+                          let viewerURL = viewer.url?.absoluteString {
+                    status["viewerLocalFsUrls"] = ["\(viewerURL)/api/fs"]
+                }
+            }
         }
         if let error = media.lastSessionError { status["lastSessionError"] = error }
         return status

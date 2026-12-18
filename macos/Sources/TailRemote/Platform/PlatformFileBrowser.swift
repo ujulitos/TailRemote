@@ -64,9 +64,9 @@ enum PlatformFileBrowser {
                 let p = vol.standardizedFileURL.path
                 let vals = try? vol.resourceValues(forKeys: [.volumeNameKey, .volumeIsBrowsableKey])
                 if vals?.volumeIsBrowsable == false { continue }
-                let name = vals?.volumeName ?? (p == "/" ? "Macintosh HD" : vol.lastPathComponent)
+                let name = vals?.volumeName ?? (p == "/" ? fm.displayName(atPath: "/") : vol.lastPathComponent)
                 if seen.insert(p).inserted {
-                    items.append(["name": name, "path": p, "kind": "volume"])
+                    items.append(["name": name.isEmpty ? (p == "/" ? "Macintosh HD" : vol.lastPathComponent) : name, "path": p, "kind": "volume"])
                 }
             }
         }
@@ -86,7 +86,8 @@ enum PlatformFileBrowser {
             }
         }
         if !seen.contains("/") {
-            items.insert(["name": "Macintosh HD", "path": "/", "kind": "volume"], at: 0)
+            let rootName = (try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? fm.displayName(atPath: "/")
+            items.insert(["name": rootName.isEmpty ? "Macintosh HD" : rootName, "path": "/", "kind": "volume"], at: 0)
         }
         return [
             "name": Host.current().localizedName ?? "Mac",

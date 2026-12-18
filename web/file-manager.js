@@ -203,11 +203,11 @@ export function installFileManager({
   const configuredLocalApi =
     typeof window !== 'undefined' && typeof window.__TAILREMOTE_LOCAL_FS__ === 'string' && window.__TAILREMOTE_LOCAL_FS__
       ? window.__TAILREMOTE_LOCAL_FS__.replace(/\/+$/, '')
-      : '';
+      : 'http://127.0.0.1:17581/api/fs';
   const hasFSAccess = typeof window.showDirectoryPicker === 'function';
 
-  // Local mode: 'http' (peer/simulator), 'fsaccess' (Chrome/Edge picked folder), or 'none' (picker/drop fallback)
-  let localMode = configuredLocalApi ? 'http' : 'none';
+  // Local mode: 'http' (local TailRemote or simulator), 'fsaccess' (Chrome/Edge picked folder), or 'none' (fallback)
+  let localMode = 'none';
   let localMeta = null;
   let localPath = '';
   let localParent = '';
@@ -1240,14 +1240,25 @@ export function installFileManager({
   async function initLocalHttp() {
     if (!configuredLocalApi) return;
     try {
-      localMeta = await api(`${configuredLocalApi}/roots`);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2000);
+      let resp;
+      try {
+        resp = await fetch(`${configuredLocalApi}/roots`, { cache: 'no-store', signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      localMeta = await resp.json();
       localMode = 'http';
       applyLabels();
       await loadLocalHttpDir(localPath || localMeta.home || '');
     } catch {
-      localMode = 'none';
-      applyLabels();
-      renderLocalList();
+      if (localMode !== 'fsaccess') {
+        localMode = 'none';
+        applyLabels();
+        renderLocalList();
+      }
     }
   }
 
@@ -2054,7 +2065,7 @@ export function installFileManager({
       onOpenChange?.(true);
     }
     void initRemote();
-    if (configuredLocalApi && localMode === 'http') {
+    if (configuredLocalApi && localMode !== 'fsaccess') {
       void initLocalHttp();
     }
   }

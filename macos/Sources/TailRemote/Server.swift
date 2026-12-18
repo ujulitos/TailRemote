@@ -104,6 +104,7 @@ actor HostHTTPServer {
     private let downloadLookup: DownloadLookup
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
     private var remoteOrigin: String?
+    private var trustedPeerOrigins: Set<String> = []
 
     /// Thread-safe lazily-cached 180×180 PNG rendered once from `TailRemote.icns` in the app bundle.
     static let cachedAppleTouchIconPNG: Data? = {
@@ -161,6 +162,42 @@ actor HostHTTPServer {
     }
 
     func setRemoteURL(_ url: URL?) { remoteOrigin = url?.absoluteString }
+    func setTrustedPeerOrigins(_ origins: [String]) {
+        trustedPeerOrigins = Set(origins.map { $0.lowercased() })
+    }
+
+    private func trustedCORSOrigin(for rawOrigin: String?) -> String? {
+        guard let rawOrigin, !rawOrigin.isEmpty else { return nil }
+        let lower = rawOrigin.lowercased()
+        if trustedPeerOrigins.contains(lower) { return rawOrigin }
+        if let remoteOrigin, let dotIdx = remoteOrigin.firstIndex(of: ".") {
+            let tailnetSuffix = String(remoteOrigin[dotIdx...]).lowercased()
+            if tailnetSuffix.hasSuffix(".ts.net:7443"),
+               lower.hasPrefix("https://"),
+               lower.hasSuffix(tailnetSuffix),
+               !lower.dropFirst("https://".count).contains("/") {
+                return rawOrigin
+            }
+        }
+        if lower.hasPrefix("http://"), let url = URL(string: rawOrigin),
+           let host = url.host, url.port == Int(directConfig.port) || url.port == 7444 {
+            if host.hasPrefix("192.168.") || host.hasPrefix("10.") || host.hasPrefix("100.") {
+                return rawOrigin
+            }
+        }
+        return nil
+    }
+
+    private func withCORS(_ resp: HostResponse, origin: String?) -> HostResponse {
+        guard let origin else { return resp }
+        var headers = resp.headers
+        headers["access-control-allow-origin"] = origin
+        headers["access-control-allow-methods"] = "GET, POST, OPTIONS"
+        headers["access-control-allow-headers"] = "Content-Type, X-Path, X-Filename, X-Relative-Path, X-Overwrite"
+        headers["access-control-allow-private-network"] = "true"
+        headers["vary"] = "Origin"
+        return HostResponse(status: resp.status, headers: headers, body: resp.body, file: resp.file)
+    }
     func waitUntilListening() async throws { try await listener.waitUntilListening() }
 
     var listeningPort: UInt16? {
@@ -753,6 +790,46 @@ actor HostHTTPServer {
         }
         if request.path == "/api/files/download" && request.method == "GET" {
             return await handleFileDownload(request)
+        }
+        if request.path.hasPrefix("/api/fs/") && local {
+            let corsOrigin = trustedCORSOrigin(for: request.headers["origin"])
+            if request.method == "OPTIONS" {
+                guard let corsOrigin else {
+                    return .error("Origin not allowed.", status: 403)
+                }
+                return withCORS(HostResponse(status: 204, headers: ["cache-control": "no-store"]), origin: corsOrigin)
+            }
+            if request.path == "/api/fs/upload" && request.method == "POST" {
+                guard originMatches(request.headers["origin"], expected: origin) || corsOrigin != nil else {
+                    return .error("Open this action from TailRemote.", status: 403)
+                }
+                return withCORS(await handleFSUpload(request), origin: corsOrigin)
+            }
+            if request.path == "/api/fs/download" && request.method == "GET" {
+                return withCORS(await handleFSDownload(request), origin: corsOrigin)
+            }
+            if request.method != "GET" && !originMatches(request.headers["origin"], expected: origin) && corsOrigin == nil {
+                return .error("Open this action from TailRemote.", status: 403)
+            }
+            let token = direct ? directConfig.token : nil
+            do {
+                let input = HostRequest(
+                    method: request.method,
+                    path: request.path,
+                    body: try await request.readBodyData(maxBytes: 512 * 1024),
+                    local: local,
+                    direct: direct,
+                    directToken: token,
+                    clientIP: clientIP,
+                    hostHeader: hostHeader,
+                    query: request.query
+                )
+                return withCORS(try await handler(input), origin: corsOrigin)
+            } catch HTTPBodyError.payloadTooLarge {
+                return withCORS(.error("Request body too large.", status: 413), origin: corsOrigin)
+            } catch {
+                return withCORS(.error(error.localizedDescription, status: 400), origin: corsOrigin)
+            }
         }
         if request.path == "/api/fs/upload" && request.method == "POST" {
             guard originMatches(request.headers["origin"], expected: origin) else {

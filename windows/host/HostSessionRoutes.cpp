@@ -523,7 +523,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
     srv.Get("/api/fs/roots", [](const Req&, Res& res) {
         auto r = filebrowser::getRoots();
         auto doc = MutJsonDoc::object();
-        doc.root().set("platform", "windows")
+        doc.root().set("name", deviceName())
+                  .set("platform", "windows")
                   .set("separator", "\\")
                   .set("home", r.home);
         auto arr = doc.root().addArr("roots");

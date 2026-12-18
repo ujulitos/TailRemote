@@ -55,6 +55,7 @@ enum PlatformFileBrowser {
         let fm = FileManager.default
         let home = homePath
         var items: [[String: Any]] = []
+        var seen: Set<String> = []
         if let volumes = fm.mountedVolumeURLs(
             includingResourceValuesForKeys: [.volumeNameKey, .volumeIsBrowsableKey],
             options: [.skipHiddenVolumes]
@@ -64,13 +65,31 @@ enum PlatformFileBrowser {
                 let vals = try? vol.resourceValues(forKeys: [.volumeNameKey, .volumeIsBrowsableKey])
                 if vals?.volumeIsBrowsable == false { continue }
                 let name = vals?.volumeName ?? (p == "/" ? "Macintosh HD" : vol.lastPathComponent)
-                items.append(["name": name, "path": p, "kind": "volume"])
+                if seen.insert(p).inserted {
+                    items.append(["name": name, "path": p, "kind": "volume"])
+                }
             }
         }
-        if !items.contains(where: { ($0["path"] as? String) == "/" }) {
+        if let volEntries = try? fm.contentsOfDirectory(
+            at: URL(fileURLWithPath: "/Volumes"),
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for entry in volEntries {
+                let resolved = entry.resolvingSymlinksInPath().standardizedFileURL.path
+                if seen.contains(resolved) { continue }
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: resolved, isDirectory: &isDir), isDir.boolValue {
+                    seen.insert(resolved)
+                    items.append(["name": entry.lastPathComponent, "path": resolved, "kind": "volume"])
+                }
+            }
+        }
+        if !seen.contains("/") {
             items.insert(["name": "Macintosh HD", "path": "/", "kind": "volume"], at: 0)
         }
         return [
+            "name": Host.current().localizedName ?? "Mac",
             "platform": "macos",
             "separator": "/",
             "home": home,

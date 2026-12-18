@@ -236,12 +236,74 @@ DirectAuthResult attemptDirectTokenAuth(std::mutex& mutex, const DirectConfig& d
 }
 } // namespace
 
+namespace {
+std::string toLowerAscii(std::string_view s) {
+    std::string out(s);
+    for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+bool isTrustedLocalFsOrigin(const std::string& rawOrigin, const Tailnet& net) {
+    if (rawOrigin.empty()) return false;
+    std::string lower = toLowerAscii(rawOrigin);
+    for (const auto& p : net.peers) {
+        if (!p.url.empty() && toLowerAscii(p.url) == lower) return true;
+    }
+    if (!net.authority.empty()) {
+        auto dot = net.authority.find('.');
+        if (dot != std::string::npos) {
+            std::string suffix = toLowerAscii(net.authority.substr(dot));
+            if (suffix.ends_with(".ts.net:7443") &&
+                lower.starts_with("https://") &&
+                lower.ends_with(suffix) &&
+                lower.find('/', 8) == std::string::npos) {
+                return true;
+            }
+        }
+    }
+    if (lower.starts_with("http://") && lower.ends_with(":7444") && lower.find('/', 7) == std::string::npos) {
+        std::string hostPart = lower.substr(7, lower.size() - 7 - 5);
+        if (hostPart.starts_with("192.168.") || hostPart.starts_with("10.") || hostPart.starts_with("100.")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void applyLocalFsCors(Res& res, const std::string& origin) {
+    res.set_header("Access-Control-Allow-Origin", origin);
+    res.set_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.set_header("Access-Control-Allow-Headers", "Content-Type, X-Path, X-Filename, X-Relative-Path, X-Overwrite");
+    res.set_header("Access-Control-Allow-Private-Network", "true");
+    res.set_header("Vary", "Origin");
+}
+} // namespace
+
 void registerTailnetAuth(http::Server& server, const bool& test, const int& port,
                          const std::function<bool(const Req&)>& local, std::mutex& mutex, const Tailnet& net) {
     server.set_pre_routing_handler([&](const Req& r, Res& res) {
         bool hostLocal = local(r);
         auto host = r.get_header_value("Host");
         bool allowed = hostLocal;
+        bool trustedLocalFsCors = false;
+        std::string reqOrigin = r.get_header_value("Origin");
+        if (hostLocal && r.path.starts_with("/api/fs/") && !reqOrigin.empty()) {
+            std::lock_guard lock(mutex);
+            if (isTrustedLocalFsOrigin(reqOrigin, net)) {
+                trustedLocalFsCors = true;
+                applyLocalFsCors(res, reqOrigin);
+            }
+        }
+        if (hostLocal && r.path.starts_with("/api/fs/") && r.method == "OPTIONS") {
+            if (trustedLocalFsCors) {
+                res.status = 204;
+                res.set_header("Cache-Control", "no-store");
+                res.set_content("", "text/plain");
+            } else {
+                replyError(res, "Origin not allowed", 403);
+            }
+            return http::Server::HandlerResponse::Handled;
+        }
         if (!allowed && !test && !r.has_header("Tailscale-Funnel-Request")) {
             if (isLoopbackPeerSystemTailscaled(r.remote_port, port)) {
                 std::lock_guard lock(mutex);
@@ -259,7 +321,8 @@ void registerTailnetAuth(http::Server& server, const bool& test, const int& port
             }
         }
         if (!allowed || r.has_header("Tailscale-Funnel-Request") ||
-            (r.method != "GET" && r.method != "HEAD" && r.get_header_value("Origin") != (hostLocal ? "http://" : "https://") + host)) {
+            (r.method != "GET" && r.method != "HEAD" && !trustedLocalFsCors &&
+             reqOrigin != (hostLocal ? "http://" : "https://") + host)) {
             replyError(res, "Private same-origin connection required", 403);
             return http::Server::HandlerResponse::Handled;
         }

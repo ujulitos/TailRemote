@@ -234,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let access = try await TSAccess.connectWithGrace(wasConnected: wasConnected)
             guard !Task.isCancelled else { return host.access != nil }
             await server.setRemoteURL(access.url)
+            await server.setTrustedPeerOrigins(access.peers.compactMap { $0.url?.absoluteString })
             host.access = access
             host.networkError = nil
         } catch is CancellationError {
@@ -241,6 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch {
             guard !Task.isCancelled else { return host.access != nil }
             await server.setRemoteURL(nil)
+            await server.setTrustedPeerOrigins([])
             host.access = nil
             host.networkError = error.localizedDescription
             if logErrors {
@@ -332,6 +334,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        let openItem = NSMenuItem(title: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: AppLanguage.t("menu.quit"), action: #selector(quitCompletely), keyEquivalent: "")
+        quitItem.target = self
+        menu.addItem(quitItem)
+        return menu
+    }
+
+    @objc private func quitCompletely() {
+        NSApp.terminate(nil)
     }
 
     @objc private func checkForUpdates() {
